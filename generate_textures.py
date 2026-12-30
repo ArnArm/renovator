@@ -291,42 +291,53 @@ def build_cognac_sill():
 
 # ---------------------------------------------------------------------------
 # 3. INTERIOR WARM ROASTED-CHESTNUT WOOD DOORS (slightly browner than sills!)
-#    Design note: Interior doors matched to the window sills, shifted slightly
-#    toward a richer roasted-chestnut brown.
+#    Design note: Interior doors matched to warm golden-amber veneer.
 # ---------------------------------------------------------------------------
-def build_door_wood():
+def _build_loft_amber_veneer(prefix, seed_offset=0):
+    """
+    Photo-calibrated real loft door veneer (IMG_6096/6097/6098):
+    Rich warm golden-caramel / amber quarter-sawn satin veneer with organic
+    fine straight fibers (zero periodic striping), unified across all interior
+    doors, kitchen cabinetry, island, and built-in wardrobes.
+    """
     sz = 1024
-    c_light = hex_rgb("#8C502D")
-    c_mid   = hex_rgb("#713C20")   # warm roasted chestnut-brown (clearly browner than cognac sills!)
-    c_dark  = hex_rgb("#4C2512")
-    c_pore  = hex_rgb("#35180B")
+    c_light = hex_rgb("#9C5A21")
+    c_mid   = hex_rgb("#824717")
+    c_dark  = hex_rgb("#5E300D")
+    c_pore  = hex_rgb("#401E07")
 
-    # Vertical wood veneer grain along V (Z height of door)
-    warp = tileable_fbm(sz, sz, base_gh=5, base_gw=28, octaves=4, persistence=0.52, seed=301)
-    fine = tileable_fbm(sz, sz, base_gh=14, base_gw=180, octaves=3, persistence=0.55, seed=302)
-    broad = tileable_fbm(sz, sz, base_gh=3, base_gw=7, octaves=3, persistence=0.5, seed=303)
+    # Organic straight vertical veneer grain (anisotropic multi-octave FBM, no periodic sine bars!)
+    bands   = tileable_fbm(sz, sz, base_gh=1, base_gw=7,   octaves=3, persistence=0.50, seed=304 + seed_offset)
+    streaks = tileable_fbm(sz, sz, base_gh=3, base_gw=48,  octaves=4, persistence=0.55, seed=301 + seed_offset)
+    fibers  = tileable_fbm(sz, sz, base_gh=7, base_gw=180, octaves=4, persistence=0.58, seed=302 + seed_offset)
+    micro   = tileable_fbm(sz, sz, base_gh=22, base_gw=320, octaves=3, persistence=0.55, seed=303 + seed_offset)
 
-    xx = np.linspace(0.0, 1.0, sz, endpoint=False, dtype=np.float32)[None, :]
-    yy = np.linspace(0.0, 1.0, sz, endpoint=False, dtype=np.float32)[:, None]
+    # Organic fine straight fibers and delicate open veneer micro-pores
+    hi_f  = np.clip((streaks * 0.55 + fibers * 0.45 - 0.48) * 2.2, 0.0, 1.0)
+    dk_f  = np.clip((0.52 - (streaks * 0.55 + fibers * 0.45)) * 2.2, 0.0, 1.0)
+    pores = np.clip((0.37 - micro) * 3.8, 0.0, 1.0) ** 1.35
 
-    phase = xx * 30.0 + (warp - 0.5) * 1.45 + np.sin(2.0 * np.pi * yy) * 0.22
-    rings = np.power(0.5 + 0.5 * np.sin(phase * 2.0 * np.pi), 1.25)
-    pores = np.clip((fine - 0.53) * 3.0, 0.0, 1.0)
+    col = np.broadcast_to(c_mid, (sz, sz, 3)).copy()
+    # Soft vertical sliced-veneer book-matched tonal ribbons (±7% like IMG_6097/6098)
+    col = col * (0.93 + bands[..., None] * 0.14)
+    col = col * (1.0 - hi_f[..., None] * 0.34) + c_light * (hi_f[..., None] * 0.34)
+    col = col * (1.0 - dk_f[..., None] * 0.34) + c_dark * (dk_f[..., None] * 0.34)
+    col = col * (1.0 - pores[..., None] * 0.24) + c_pore * (pores[..., None] * 0.24)
+    col = np.clip(col, 0.04, 0.92)
 
-    rs = rings[..., None]
-    col = c_mid * (1.0 - rs * 0.19) + c_light * (rs * 0.19)
-    col = col * (1.0 - (1.0 - rs) * 0.19) + c_dark * ((1.0 - rs) * 0.19)
-    col = col * (1.0 - pores[..., None] * 0.22) + c_pore * (pores[..., None] * 0.22)
-    col = np.clip(col * (0.95 + broad[..., None] * 0.10), 0.05, 0.92)
+    # Smooth silky satin lacquer finish matching IMG_6096/6097 specular reflection
+    rough = np.clip(0.30 + pores * 0.13 + dk_f * 0.04, 0.24, 0.45)
+    bump  = np.clip(0.62 + (fibers - 0.5) * 0.10 - pores * 0.16, 0.32, 0.80)
 
-    rough = np.clip(0.36 + pores * 0.10 + (1.0 - rings) * 0.04, 0.28, 0.52)
-    bump = np.clip(0.66 + rings * 0.10 - pores * 0.18, 0.30, 0.85)
-
-    save_rgb("door_wood_col.png", col)
-    save_gray("door_wood_rough.png", rough)
-    save_normal_from_height("door_wood_norm.png", bump, strength=1.4)
-    print("[TEX] door_wood_{col,rough,norm}.png")
+    save_rgb(f"{prefix}_col.png", col)
+    save_gray(f"{prefix}_rough.png", rough)
+    save_normal_from_height(f"{prefix}_norm.png", bump, strength=0.90)
+    print(f"[TEX] {prefix}_{{col,rough,norm}}.png")
     return col
+
+
+def build_door_wood():
+    return _build_loft_amber_veneer("door_wood", seed_offset=0)
 
 
 # ---------------------------------------------------------------------------
@@ -793,35 +804,8 @@ def build_boucle_oatmeal():
 #     Matches flush_wall_v2 WC cabinetry + harmonizes with Thermo-Ayous ceiling!
 # ---------------------------------------------------------------------------
 def build_walnut_veneer():
-    sz = 1024
-    c_mid  = hex_rgb("#734B30")
-    c_hi   = hex_rgb("#8B5E3F")
-    c_dark = hex_rgb("#422717")
-
-    y = np.linspace(0, 1, sz, endpoint=False, dtype=np.float32)
-    x = np.linspace(0, 1, sz, endpoint=False, dtype=np.float32)
-    XX, YY = np.meshgrid(x, y)
-
-    wobble = tileable_fbm(sz, sz, base_gh=2, base_gw=5, octaves=4, persistence=0.52, seed=1301)
-    # Vertical cathedral wood rings along Y (V)
-    cathedral = 0.5 + 0.5 * np.sin((XX * 7.0 + np.sin(YY * 2.0 * np.pi) * 0.35 + wobble * 1.45) * 2.0 * np.pi)
-    fibers = tileable_fbm(sz, sz, base_gh=4, base_gw=72, octaves=4, persistence=0.60, seed=1302)
-    drift  = tileable_fbm(sz, sz, base_gh=2, base_gw=6, octaves=3, persistence=0.50, seed=1303)
-
-    col = np.broadcast_to(c_mid, (sz, sz, 3)).copy()
-    col = col * (0.92 + drift[..., None] * 0.16)
-    col = col * (1.0 - cathedral[..., None] * 0.32) + c_hi * (cathedral[..., None] * 0.32)
-    pore = np.clip((0.35 - fibers) * 3.8, 0.0, 1.0) ** 1.3
-    col = col * (1.0 - pore[..., None] * 0.45) + c_dark * (pore[..., None] * 0.45)
-
-    rough = np.clip(0.42 + pore * 0.16 + (1.0 - cathedral) * 0.08, 0.32, 0.68)
-    bump = np.clip(0.58 + (fibers - 0.5) * 0.18 - pore * 0.30, 0.15, 0.88)
-
-    save_rgb("walnut_veneer_col.png", col)
-    save_gray("walnut_veneer_rough.png", rough)
-    save_normal_from_height("walnut_veneer_norm.png", bump, strength=1.4)
-    print("[TEX] walnut_veneer_{col,rough,norm}.png")
-    return col
+    # Exact photo-matched golden-amber door veneer applied to all kitchen cabinetry & wardrobes
+    return _build_loft_amber_veneer("walnut_veneer", seed_offset=41)
 
 
 # ---------------------------------------------------------------------------
@@ -1036,6 +1020,80 @@ def build_burgundy_sofa():
     save_gray("burgundy_sofa_rough.png", rough)
     save_normal_from_height("burgundy_sofa_norm.png", bump, strength=2.4)
     print("[TEX] burgundy_sofa_{col,rough,norm}.png (muted smoky burgundy wool-boucle)")
+    return col
+
+
+# ---------------------------------------------------------------------------
+# 14d. ARCHITECTURAL WOVEN VINYL STAIR TREAD (Bolon / 2tec2 style, 1024x1024)
+#      Charcoal-espresso warp interlaced with very lightly muted smoky burgundy
+#      weft yarns (2x2 architectural flat basketweave, satin PVC sheen).
+# ---------------------------------------------------------------------------
+def build_stair_woven_vinyl():
+    sz = 1024
+    # Warp (along tread depth): architectural deep warm charcoal-oxblood
+    c_warp_hi   = hex_rgb("#312427")
+    c_warp_mid  = hex_rgb("#241B1D")
+    c_warp_dark = hex_rgb("#161012")
+    # Weft (across tread width): very subtly smoky muted dark burgundy (harmonizes with sofa & tiles!)
+    c_weft_hi   = hex_rgb("#4F2B31")
+    c_weft_mid  = hex_rgb("#3D1F24")
+    c_weft_dark = hex_rgb("#261316")
+
+    # 64 crisp woven vinyl ribbons across 0.40 m tile (~6.25 mm yarn pitch -> 2x2 basketweave)
+    n_yarns = 64
+    y = np.linspace(0.0, n_yarns, sz, endpoint=False, dtype=np.float32)
+    x = np.linspace(0.0, n_yarns, sz, endpoint=False, dtype=np.float32)
+    XX, YY = np.meshgrid(x, y)
+
+    ix = np.floor(XX).astype(np.int32)
+    iy = np.floor(YY).astype(np.int32)
+    fx = XX - ix  # 0..1 across each warp ribbon
+    fy = YY - iy  # 0..1 across each weft ribbon
+
+    # 2x2 architectural twill-basketweave mask: 1 = weft (subtle burgundy) on top, 0 = warp (charcoal) on top
+    weft_top = (((ix // 2) + (iy // 2)) % 2 == 0)
+
+    # Smooth rounded PVC yarn cross-section profile + subtle dip where yarn passes under
+    warp_arch = np.sin(np.pi * fx) ** 0.55
+    weft_arch = np.sin(np.pi * fy) ** 0.55
+    warp_dip = 0.72 + 0.28 * np.sin(np.pi * ((((iy % 2) + fy) / 2.0)))
+    weft_dip = 0.72 + 0.28 * np.sin(np.pi * ((((ix % 2) + fx) / 2.0)))
+
+    # Subtle per-yarn tonal micro-variation (like real multi-filament Bolon yarns)
+    rng = np.random.default_rng(1440)
+    warp_var = (0.92 + 0.16 * rng.random(n_yarns).astype(np.float32))[ix % n_yarns]
+    weft_var = (0.90 + 0.20 * rng.random(n_yarns).astype(np.float32))[iy % n_yarns]
+    micro = tileable_fbm(sz, sz, base_gh=28, base_gw=28, octaves=3, persistence=0.5, seed=1441)
+
+    # Narrow dark inter-yarn crevice gaps
+    gap_x = np.clip((np.minimum(fx, 1.0 - fx) / 0.08), 0.0, 1.0)
+    gap_y = np.clip((np.minimum(fy, 1.0 - fy) / 0.08), 0.0, 1.0)
+
+    # Compute warp and weft colors
+    w_t = np.clip(warp_arch * warp_dip, 0.0, 1.0)[..., None]
+    warp_col = c_warp_dark * (1.0 - w_t) + (c_warp_mid * 0.55 + c_warp_hi * 0.45) * w_t
+    warp_col = warp_col * warp_var[..., None] * (0.72 + 0.28 * gap_x[..., None])
+
+    f_t = np.clip(weft_arch * weft_dip, 0.0, 1.0)[..., None]
+    weft_col = c_weft_dark * (1.0 - f_t) + (c_weft_mid * 0.55 + c_weft_hi * 0.45) * f_t
+    weft_col = weft_col * weft_var[..., None] * (0.72 + 0.28 * gap_y[..., None])
+
+    mask = weft_top[..., None]
+    col = np.where(mask, weft_col, warp_col)
+    col = np.clip(col * (0.94 + micro[..., None] * 0.12), 0.02, 0.85)
+
+    # Height & satin-matte woven vinyl roughness (silky extruded PVC crowns, matte crevices)
+    h_warp = (0.28 + 0.62 * warp_arch * warp_dip) * (0.55 + 0.45 * gap_x)
+    h_weft = (0.28 + 0.62 * weft_arch * weft_dip) * (0.55 + 0.45 * gap_y)
+    height = np.where(weft_top, h_weft, h_warp)
+    height = np.clip(height + (micro - 0.5) * 0.06, 0.05, 0.96)
+
+    rough = np.clip(0.64 - height * 0.24 + (micro - 0.5) * 0.06, 0.36, 0.72)
+
+    save_rgb("stair_woven_vinyl_col.png", col)
+    save_gray("stair_woven_vinyl_rough.png", rough)
+    save_normal_from_height("stair_woven_vinyl_norm.png", height, strength=1.8)
+    print("[TEX] stair_woven_vinyl_{col,rough,norm}.png")
     return col
 
 
@@ -1499,7 +1557,14 @@ if __name__ == "__main__":
     only_sofa = "--only-sofa" in sys.argv
     only_sill = "--only-sill" in sys.argv
     only_parquet = "--only-parquet" in sys.argv
-    if only_parquet:
+    only_wood = "--only-wood" in sys.argv
+    only_stairs = "--only-stairs" in sys.argv
+    if only_stairs:
+        build_stair_woven_vinyl()
+    elif only_wood:
+        build_door_wood()
+        build_walnut_veneer()
+    elif only_parquet:
         build_oak_parquet()
     elif only_sill:
         build_cognac_sill()
@@ -1536,6 +1601,7 @@ if __name__ == "__main__":
         build_raw_stainless_plate()
         build_burgundy_tile()
         build_burgundy_sofa()
+        build_stair_woven_vinyl()
         boucle = build_boucle_oatmeal()
         walnut = build_walnut_veneer()
         lw_trav = build_limewash_travertine()

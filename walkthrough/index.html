@@ -230,6 +230,7 @@
     </div>
     <div class="controls-right">
       <a class="btn" href="../index.html" title="Back to Visualizations Gallery">&larr; Renders</a>
+      <button class="btn active" id="btn-quality" title="Toggle photoreal post-processing: GTAO contact shadows + Bloom + SMAA (R)">Realism (R)</button>
       <button class="btn" id="btn-fov" title="Cycle field of view / perspective (V)">View: Natural (V)</button>
       <button class="btn" id="btn-scale" title="Toggle 1:1 furniture scale reference boxes (M)">Scale (M)</button>
       <button class="btn" id="btn-mode" title="Toggle walk / fly mode (F)">Walk (F)</button>
@@ -244,7 +245,7 @@
     <div class="card">
       <span class="badge">3-Level Loft · 1:1 Parametric 3D Model</span>
       <h1>Interactive Loft Walkthrough</h1>
-      <p>Explore all three floors at real 180 cm human scale (1.68 m eye level) with natural walking speed, stair climbing, wall collisions, and live daylight switching.</p>
+      <p>Explore all three floors at real 180 cm human scale (1.68 m eye level) with natural walking speed, stair climbing, real-time GTAO lighting, and live daylight switching.</p>
       <button class="primary-btn" id="btn-start" disabled>Loading 3D model...</button>
       <div class="keys-grid">
         <div class="key-row"><span class="kbd">WASD</span> / <span class="kbd">↑↓←→</span> Move</div>
@@ -253,6 +254,7 @@
         <div class="key-row"><span class="kbd">C</span> Crouch</div>
         <div class="key-row"><span class="kbd">V</span> Field of View (FOV)</div>
         <div class="key-row"><span class="kbd">M</span> 1:1 scale guides</div>
+        <div class="key-row"><span class="kbd">R</span> Realism (GTAO)</div>
         <div class="key-row"><span class="kbd">F</span> Walk / Fly mode</div>
         <div class="key-row"><span class="kbd">1–8</span> Jump to room</div>
       </div>
@@ -266,30 +268,101 @@
   <script type="module">
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+    import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
     // =========================================================================
-    // 1. RENDERER, SCENE, SKY & CAMERA
+    // 1. RENDERER, SCENE, ARCHITECTURAL ENVIRONMENT & CAMERA
     // =========================================================================
     const host = document.getElementById('canvas-host');
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(dpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1.04;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Static loft geometry & sun — bake shadows once on load / mood toggle (0 ms/frame while walking!)
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xdbe4ee);
 
-    // Subtle physically based IBL environment for realistic reflections on stairs, sills & glass
+    // Balanced architectural reflection probe (gives metallic sheen on steel/chrome WITHOUT milky glare on wood/tiles!)
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.42;
+    pmrem.compileEquirectangularShader();
+    let currentEnvRT = null;
+    function buildLoftEnvironment(isEvening) {
+      const envScene = new THREE.Scene();
+      const roomGeo = new THREE.BoxGeometry(14, 9, 14);
+      const roomMat = new THREE.MeshBasicMaterial({
+        color: isEvening ? 0x26201a : 0x45413b,
+        side: THREE.BackSide,
+      });
+      envScene.add(new THREE.Mesh(roomGeo, roomMat));
+
+      const flr = new THREE.Mesh(
+        new THREE.PlaneGeometry(14, 14),
+        new THREE.MeshBasicMaterial({ color: isEvening ? 0x302419 : 0x574c41 })
+      );
+      flr.rotation.x = -Math.PI / 2;
+      flr.position.y = -4.45;
+      envScene.add(flr);
+
+      const clg = new THREE.Mesh(
+        new THREE.PlaneGeometry(14, 14),
+        new THREE.MeshBasicMaterial({ color: isEvening ? 0x3b3026 : 0x7a736a })
+      );
+      clg.rotation.x = Math.PI / 2;
+      clg.position.y = 4.45;
+      envScene.add(clg);
+
+      // Restrained natural window reflection panel (realistic luminance, no blinding white sheet!)
+      const winPanel = new THREE.Mesh(
+        new THREE.PlaneGeometry(8.5, 5.6),
+        new THREE.MeshBasicMaterial({
+          color: isEvening ? new THREE.Color(1.35, 0.92, 0.58) : new THREE.Color(1.25, 1.32, 1.42),
+        })
+      );
+      winPanel.position.set(0, 0.3, -6.9);
+      envScene.add(winPanel);
+
+      const warmL = new THREE.Mesh(
+        new THREE.PlaneGeometry(8.0, 4.5),
+        new THREE.MeshBasicMaterial({
+          color: isEvening ? new THREE.Color(0.75, 0.52, 0.32) : new THREE.Color(0.68, 0.62, 0.54),
+        })
+      );
+      warmL.position.set(-6.9, 0.0, 0.5);
+      warmL.rotation.y = Math.PI / 2;
+      envScene.add(warmL);
+
+      const warmR = new THREE.Mesh(
+        new THREE.PlaneGeometry(8.0, 4.5),
+        new THREE.MeshBasicMaterial({
+          color: isEvening ? new THREE.Color(0.65, 0.44, 0.26) : new THREE.Color(0.62, 0.54, 0.46),
+        })
+      );
+      warmR.position.set(6.9, -0.2, 0.5);
+      warmR.rotation.y = -Math.PI / 2;
+      envScene.add(warmR);
+
+      const rt = pmrem.fromScene(envScene, 0.045);
+      if (currentEnvRT) currentEnvRT.dispose();
+      currentEnvRT = rt;
+      scene.environment = rt.texture;
+      scene.environmentIntensity = isEvening ? 0.30 : 0.36;
+    }
+    buildLoftEnvironment(false);
 
     const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.06, 120);
     camera.rotation.order = 'YXZ';
@@ -355,93 +428,156 @@
         }
       `,
     });
-    scene.add(new THREE.Mesh(skyGeo, skyMat));
+    const noAOMeshes = [];
+    const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(skyMesh);
+    noAOMeshes.push(skyMesh);
 
-    const hemiLight = new THREE.HemisphereLight(0xf2f7ff, 0xded3be, 0.88);
+    const hemiLight = new THREE.HemisphereLight(0xf0f5ff, 0xa89884, 0.62);
     hemiLight.position.set(2.8, 10, -4.5);
     scene.add(hemiLight);
 
-    // Real sunlight shining obliquely through the +Y (glTF -Z) loft facade windows
-    const sunLight = new THREE.DirectionalLight(0xfff6e8, 2.35);
+    // Real sunlight shining obliquely through the +Y (glTF -Z) loft facade windows (crisp 2K static shadow!)
+    const sunLight = new THREE.DirectionalLight(0xfff5e4, 2.65);
     sunLight.position.set(8.0, 11.5, -21.0);
     sunLight.target.position.set(2.8, 2.2, -4.5);
     sunLight.castShadow = true;
     sunLight.shadow.mapSize.set(2048, 2048);
-    sunLight.shadow.camera.near = 4;
-    sunLight.shadow.camera.far = 36;
-    sunLight.shadow.camera.left = -8.5;
-    sunLight.shadow.camera.right = 8.5;
-    sunLight.shadow.camera.top = 9.0;
-    sunLight.shadow.camera.bottom = -6.0;
-    sunLight.shadow.bias = -0.00045;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.camera.near = 6;
+    sunLight.shadow.camera.far = 34;
+    sunLight.shadow.camera.left = -7.2;
+    sunLight.shadow.camera.right = 7.2;
+    sunLight.shadow.camera.top = 8.4;
+    sunLight.shadow.camera.bottom = -4.6;
+    sunLight.shadow.bias = -0.00035;
+    sunLight.shadow.normalBias = 0.020;
     scene.add(sunLight);
     scene.add(sunLight.target);
 
-    // Gentle interior bounce fill lights (converted from Blender coords: x, z, -y)
+    // 7 well-spaced soft interior fill lights (placed away from walls -> zero specular hotspot blobs, 60 FPS!)
     const bl = (x, y, z) => new THREE.Vector3(x, z, -y);
     const fillDefs = [
-      { pos: bl(2.75, 5.80, 3.85), intensity: 2.6, dist: 11.0, color: 0xfff8ee }, // L1 Living
-      { pos: bl(2.55, 4.08, 2.28), intensity: 1.5, dist: 5.5, color: 0xfff1dc },  // L1 Island pendant warm wash
-      { pos: bl(2.90, 6.00, 2.25), intensity: 1.5, dist: 8.5, color: 0xfff6e8 },  // L1 Ayous ceiling bounce fill
-      { pos: bl(3.75, 2.35, 1.50), intensity: 1.2, dist: 5.0, color: 0xffeed6 },  // L1 Kitchen under-cabinet wash
-      { pos: bl(3.10, 2.55, 1.96), intensity: 1.3, dist: 6.5, color: 0xfff4e4 },  // L1 Kitchen bay
-      { pos: bl(0.85, 1.25, 1.96), intensity: 1.2, dist: 4.8, color: 0xfff5e6 },  // L1 Entry hall
-      { pos: bl(4.95, 1.10, 1.85), intensity: 1.5, dist: 4.2, color: 0xffefd8 },  // L1 WC cove & pendant
-      { pos: bl(2.60, 2.00, 3.98), intensity: 2.0, dist: 7.5, color: 0xfff7ea },  // L2 Mezzanine
-      { pos: bl(1.45, 6.20, 6.45), intensity: 2.0, dist: 7.5, color: 0xfff9f0 },  // L3 Parents bedroom
-      { pos: bl(4.20, 5.80, 6.45), intensity: 2.1, dist: 8.0, color: 0xfff9f0 },  // L3 Kids bedroom
-      { pos: bl(3.25, 2.30, 6.52), intensity: 1.55, dist: 6.2, color: 0xfff5e4 }, // L3 Bath main
-      { pos: bl(1.48, 2.79, 6.36), intensity: 1.20, dist: 4.4, color: 0xffe9c8 }, // L3 Bath tub opal sconce
-      { pos: bl(4.80, 2.68, 6.52), intensity: 1.05, dist: 4.0, color: 0xfff6e8 }, // L3 Bath shower
-      { pos: bl(0.75, 3.30, 6.45), intensity: 1.4, dist: 5.5, color: 0xfff7ec },  // L3 Hallway
-      { pos: bl(4.95, 0.72, 6.42), intensity: 1.05, dist: 3.4, color: 0xfff5e6 }, // L3 Laundry
+      { pos: bl(2.70, 5.90, 3.65), intensity: 2.20, dist: 11.0, color: 0xfff7ec }, // L1 Living double-height
+      { pos: bl(2.55, 4.10, 2.25), intensity: 1.45, dist: 6.8,  color: 0xffefd8 }, // L1 Kitchen & Island center
+      { pos: bl(1.90, 1.35, 1.95), intensity: 1.35, dist: 5.5,  color: 0xfff3e2 }, // L1 Entry hall & WC
+      { pos: bl(2.65, 2.15, 3.92), intensity: 1.85, dist: 7.5,  color: 0xfff4e2 }, // L2 Mezzanine
+      { pos: bl(1.45, 6.10, 6.35), intensity: 1.95, dist: 7.8,  color: 0xfff8ee }, // L3 Parents bedroom
+      { pos: bl(4.20, 5.80, 6.35), intensity: 2.00, dist: 7.8,  color: 0xfff8ee }, // L3 Kids bedroom
+      { pos: bl(2.90, 2.35, 6.35), intensity: 1.80, dist: 7.2,  color: 0xfff3df }, // L3 Bath & Hallway
     ];
     const fillLights = fillDefs.map((d) => {
-      const l = new THREE.PointLight(d.color, d.intensity, d.dist, 1.55);
+      const l = new THREE.PointLight(d.color, d.intensity, d.dist, 1.65);
       l.position.copy(d.pos);
       scene.add(l);
       return l;
     });
 
+    // =========================================================================
+    // 2b. POST-PROCESSING PIPELINE (GTAO Contact Shadows + Subtle Bloom + AgX + SMAA)
+    // =========================================================================
+    let realismMode = true;
+    const renderTarget = new THREE.WebGLRenderTarget(
+      Math.floor(window.innerWidth * dpr),
+      Math.floor(window.innerHeight * dpr),
+      { type: THREE.HalfFloatType }
+    );
+    const composer = new EffectComposer(renderer, renderTarget);
+    composer.setPixelRatio(dpr);
+    composer.setSize(window.innerWidth, window.innerHeight);
+
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+
+    const gtaoPass = new GTAOPass(scene, camera, window.innerWidth, window.innerHeight);
+    gtaoPass.output = GTAOPass.OUTPUT.Default;
+    gtaoPass.blendIntensity = 0.80;
+    gtaoPass.updateGtaoMaterial({
+      radius: 0.45,
+      distanceExponent: 1.45,
+      thickness: 0.95,
+      scale: 1.05,
+      samples: 8,
+      distanceFallOff: 0.92,
+    });
+    gtaoPass.updatePdMaterial({
+      lumaPhi: 10,
+      depthPhi: 2,
+      normalPhi: 3,
+      radius: 4,
+      rings: 1,
+      samples: 6,
+    });
+    // Exclude sky dome, clear glass panes & invisible walk ramps from GTAO depth/normal pass!
+    const origGtaoOverrideVis = gtaoPass.overrideVisibility.bind(gtaoPass);
+    gtaoPass.overrideVisibility = () => {
+      origGtaoOverrideVis();
+      for (let i = 0; i < noAOMeshes.length; i++) {
+        noAOMeshes[i].visible = false;
+      }
+    };
+    composer.addPass(gtaoPass);
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.09,  // subtle glow ONLY on emissive lanterns/LEDs, never washing out walls/cabinets!
+      0.45,
+      1.25
+    );
+    composer.addPass(bloomPass);
+
+    const outputPass = new OutputPass();
+    composer.addPass(outputPass);
+
+    const smaaPass = new SMAAPass(
+      Math.floor(window.innerWidth * dpr),
+      Math.floor(window.innerHeight * dpr)
+    );
+    composer.addPass(smaaPass);
+
     let eveningMode = false;
     function applyLightingMood(isEvening) {
       eveningMode = isEvening;
+      buildLoftEnvironment(isEvening);
       if (isEvening) {
-        skyUniforms.topColor.value.setHex(0x4b6a94);
-        skyUniforms.horizonColor.value.setHex(0xf2be91);
-        skyUniforms.groundColor.value.setHex(0x887f7c);
+        skyUniforms.topColor.value.setHex(0x3e5980);
+        skyUniforms.horizonColor.value.setHex(0xf2b57e);
+        skyUniforms.groundColor.value.setHex(0x7c726d);
         skyUniforms.sunDir.value.set(0.55, 0.19, -0.81).normalize();
-        skyUniforms.sunColor.value.setHex(0xffb570);
+        skyUniforms.sunColor.value.setHex(0xffad60);
         sunLight.position.set(13.0, 5.8, -19.5);
-        sunLight.color.setHex(0xffc78e);
-        sunLight.intensity = 2.65;
-        hemiLight.color.setHex(0xd6dced);
-        hemiLight.groundColor.setHex(0xb8a898);
-        hemiLight.intensity = 0.62;
+        sunLight.color.setHex(0xffbc7a);
+        sunLight.intensity = 2.75;
+        hemiLight.color.setHex(0xc4cee2);
+        hemiLight.groundColor.setHex(0x82705e);
+        hemiLight.intensity = 0.42;
         fillLights.forEach((l, i) => {
-          l.color.setHex(0xffdfba);
-          l.intensity = fillDefs[i].intensity * 1.15;
+          l.color.setHex(0xffd9ac);
+          l.intensity = fillDefs[i].intensity * 1.22;
         });
+        bloomPass.strength = 0.14;
+        bloomPass.threshold = 1.18;
         renderer.toneMappingExposure = 1.02;
       } else {
-        skyUniforms.topColor.value.setHex(0x95bce2);
-        skyUniforms.horizonColor.value.setHex(0xe1e9f2);
+        skyUniforms.topColor.value.setHex(0x8cb6e0);
+        skyUniforms.horizonColor.value.setHex(0xe2ebf5);
         skyUniforms.groundColor.value.setHex(0xcfd5dc);
         skyUniforms.sunDir.value.set(0.32, 0.46, -0.83).normalize();
         skyUniforms.sunColor.value.setHex(0xfff5e4);
         sunLight.position.set(8.0, 11.5, -21.0);
-        sunLight.color.setHex(0xfff6e8);
-        sunLight.intensity = 2.35;
-        hemiLight.color.setHex(0xf2f7ff);
-        hemiLight.groundColor.setHex(0xc8c5be);
-        hemiLight.intensity = 0.88;
+        sunLight.color.setHex(0xfff5e4);
+        sunLight.intensity = 2.65;
+        hemiLight.color.setHex(0xf0f5ff);
+        hemiLight.groundColor.setHex(0xa89884);
+        hemiLight.intensity = 0.62;
         fillLights.forEach((l, i) => {
           l.color.setHex(fillDefs[i].color);
           l.intensity = fillDefs[i].intensity;
         });
-        renderer.toneMappingExposure = 1.06;
+        bloomPass.strength = 0.09;
+        bloomPass.threshold = 1.25;
+        renderer.toneMappingExposure = 1.04;
       }
+      renderer.shadowMap.needsUpdate = true;
       document.getElementById('btn-light').textContent = isEvening ? 'Golden Hour (L)' : 'Daylight (L)';
       document.getElementById('btn-light').classList.toggle('active', isEvening);
     }
@@ -502,132 +638,155 @@
 
     const tileTex = makeTileTextures(['#5c5a56', '#565450', '#585652', '#5e5c58'], '#3b3a37', 0.45);
 
+    const matCache = new Map();
+    function getCachedMat(key, factory) {
+      let m = matCache.get(key);
+      if (!m) { m = factory(); matCache.set(key, m); }
+      return m;
+    }
+
+    // Returns true if mesh should be excluded from GTAO depth/normal pass (glass / screens)
     function upgradeMaterial(mesh) {
       const old = mesh.material;
-      if (!old) return;
+      if (!old) return false;
       const name = old.name || '';
 
-      // Preserve embedded high-res PBR image maps exported inside loft_shell.glb!
+      // Preserve embedded high-res PBR image maps exported inside loft_shell.glb (ZERO fake plastic clearcoat glare!)
       if (old.map) {
         old.map.anisotropy = maxAniso;
         if (old.normalMap) old.normalMap.anisotropy = maxAniso;
         if (old.roughnessMap) old.roughnessMap.anisotropy = maxAniso;
         if (name === 'Floor_Smoked_Oak_Parquet') {
-          old.envMapIntensity = 0.55;
+          old.envMapIntensity = 0.45;
         } else if (name === 'Wood_Cognac_Windowsill') {
-          old.envMapIntensity = 0.78;
-        } else if (name === 'Door_Warm_Wood') {
+          old.envMapIntensity = 0.58;
+        } else if (name === 'Door_Warm_Wood' || name === 'Wood_Walnut_Veneer') {
+          old.envMapIntensity = 0.36;
+        } else if (name === 'Tile_Kitchen_Burgundy') {
+          // Keep rich deep burgundy color while preserving realistic subtle ceramic glaze via roughnessMap!
           old.envMapIntensity = 0.48;
+        } else if (name === 'Metal_Raw_Stainless_Plate') {
+          old.envMapIntensity = 1.05;
         } else if (name === 'Bath_Fluted_Stone_Tile') {
-          old.envMapIntensity = 0.42;
+          old.envMapIntensity = 0.34;
           if (old.normalScale) old.normalScale.set(1.25, 1.25);
         } else if (name === 'Bath_Smooth_Stone_Tile') {
-          old.envMapIntensity = 0.40;
+          old.envMapIntensity = 0.32;
         } else if (name === 'Floor_L3_Bath_BrownTile') {
-          old.envMapIntensity = 0.52;
+          old.envMapIntensity = 0.42;
         } else if (name === 'Bath_Limewash_W2') {
-          old.envMapIntensity = 0.32;
-        } else if (name === 'Ceiling_Ayous_Wood') {
-          old.envMapIntensity = 0.56;
-        } else if (name === 'Floor_Microcement_Grey') {
-          old.envMapIntensity = 0.62;
-        } else if (name === 'Stone_Verde_Alpi') {
-          old.envMapIntensity = 0.78;
-        } else if (name === 'Stone_Kendo_Light') {
-          old.envMapIntensity = 0.44;
-        } else if (name === 'Wood_Walnut_Veneer') {
-          old.envMapIntensity = 0.56;
-        } else if (name === 'Fabric_Boucle_Oatmeal') {
           old.envMapIntensity = 0.22;
+        } else if (name === 'Ceiling_Ayous_Wood') {
+          old.envMapIntensity = 0.40;
+        } else if (name === 'Floor_Microcement_Grey') {
+          old.envMapIntensity = 0.50;
+        } else if (name === 'Stone_Verde_Alpi') {
+          old.envMapIntensity = 0.62;
+        } else if (name === 'Stone_Kendo_Light') {
+          old.envMapIntensity = 0.36;
+        } else if (name === 'Stair_Woven_Vinyl_Burgundy') {
+          old.envMapIntensity = 0.26;
+        } else if (name === 'Fabric_Boucle_Oatmeal' || name === 'Fabric_Muted_Burgundy_Sofa') {
+          old.envMapIntensity = 0.14;
         } else if (name === 'Art_Gallery_Atlas') {
-          old.envMapIntensity = 0.25;
-        } else if (name === 'Loft_Wall_Plaster') {
-          old.envMapIntensity = 0.32;
-        } else if (name === 'Fabric_Espresso_Velvet' || name === 'Fabric_Moss_Boucle' || name === 'Fabric_Cotton_Graph' || name === 'Slab_Oxidized_Bronze') {
-          old.envMapIntensity = name === 'Slab_Oxidized_Bronze' ? 0.55 : 0.24;
-        } else if (name === 'Lantern_Washi_Paper') {
-          old.envMapIntensity = 0.20;
-          if (old.emissiveMap) old.emissiveIntensity = 0.75;
-        } else if (name.startsWith('Rug_')) {
           old.envMapIntensity = 0.18;
+        } else if (name === 'Loft_Wall_Plaster') {
+          old.envMapIntensity = 0.22;
+        } else if (name === 'Fabric_Espresso_Velvet' || name === 'Fabric_Moss_Boucle' || name === 'Fabric_Cotton_Graph' || name === 'Slab_Oxidized_Bronze') {
+          old.envMapIntensity = name === 'Slab_Oxidized_Bronze' ? 0.52 : 0.16;
+        } else if (name === 'Lantern_Washi_Paper') {
+          old.envMapIntensity = 0.15;
+          if (old.emissiveMap) old.emissiveIntensity = 1.45;
+        } else if (name.startsWith('Rug_')) {
+          old.envMapIntensity = 0.14;
         } else if (name === 'Screen_Monitor_UI') {
           old.emissiveMap = old.map;
           old.emissive.setHex(0xffffff);
-          old.emissiveIntensity = 0.85;
-          old.roughness = 0.14;
+          old.emissiveIntensity = 0.95;
+          old.roughness = 0.18;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
-          return;
+          return false;
         } else {
-          old.envMapIntensity = 0.45;
+          old.envMapIntensity = 0.34;
         }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        return;
+        return false;
       }
 
-      if (name === 'Floor_Bath_GreyTile') {
-        mesh.material = new THREE.MeshStandardMaterial({
+      if (name === 'Stair_Riser_Valchromat_Black') {
+        old.color.setHex(0x111214);
+        old.roughness = 0.88;
+        old.metalness = 0.0;
+        old.envMapIntensity = 0.15;
+      } else if (name === 'Steel_Black_Stairs') {
+        old.color.setHex(0x16171a);
+        old.roughness = 0.48;
+        old.metalness = 0.65;
+        old.envMapIntensity = 0.45;
+      } else if (name === 'Floor_Bath_GreyTile') {
+        mesh.material = getCachedMat(name, () => new THREE.MeshStandardMaterial({
           name, map: tileTex.map, bumpMap: tileTex.bump, bumpScale: 0.006,
-          roughness: 0.56, metalness: 0.02, envMapIntensity: 0.45,
-        });
+          roughness: 0.56, metalness: 0.02, envMapIntensity: 0.40,
+        }));
       } else if (name === 'Glass_Window_Clear') {
-        mesh.material = new THREE.MeshPhysicalMaterial({
+        mesh.material = getCachedMat(name, () => new THREE.MeshPhysicalMaterial({
           name, color: 0xeaf4ff, transparent: true, opacity: 0.14,
-          roughness: 0.05, metalness: 0.05, reflectivity: 0.6,
-          depthWrite: false, envMapIntensity: 1.1,
-        });
+          roughness: 0.05, metalness: 0.05, reflectivity: 0.65,
+          depthWrite: false, envMapIntensity: 0.95,
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return true;
       } else if (name === 'Glass_Shower_Clear') {
-        mesh.material = new THREE.MeshPhysicalMaterial({
+        mesh.material = getCachedMat(name, () => new THREE.MeshPhysicalMaterial({
           name, color: 0xe6f2f0, transparent: true, opacity: 0.16,
-          roughness: 0.04, metalness: 0.05, reflectivity: 0.75,
-          depthWrite: false, envMapIntensity: 1.3,
-        });
+          roughness: 0.04, metalness: 0.05, reflectivity: 0.72,
+          depthWrite: false, envMapIntensity: 1.05,
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return true;
       } else if (name === 'Glass_Mezzanine_Frosted') {
-        mesh.material = new THREE.MeshPhysicalMaterial({
+        mesh.material = getCachedMat(name, () => new THREE.MeshPhysicalMaterial({
           name, color: 0xe6e9e8, transparent: true, opacity: 0.68,
-          roughness: 0.52, metalness: 0.0, depthWrite: false, envMapIntensity: 0.5,
-        });
+          roughness: 0.54, metalness: 0.0, depthWrite: false, envMapIntensity: 0.35,
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
-        return;
+        return true;
       } else if (name === 'Light_Sconce_WarmGlow' || name === 'LED_Warm_2700K') {
         old.color.setHex(name === 'Light_Sconce_WarmGlow' ? 0xefe0b8 : 0xfff6e6);
-        old.emissive.setHex(0xffe2a8);
-        old.emissiveIntensity = name === 'Light_Sconce_WarmGlow' ? 1.25 : 2.0;
-        old.roughness = 0.25;
+        old.emissive.setHex(0xffe0a0);
+        old.emissiveIntensity = name === 'Light_Sconce_WarmGlow' ? 1.85 : 2.65;
+        old.roughness = 0.22;
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return false;
       } else if (name === 'Mirror_Architectural') {
-        mesh.material = new THREE.MeshStandardMaterial({
-          name, color: 0xe2e8e8, roughness: 0.04, metalness: 0.96, envMapIntensity: 1.55,
-        });
+        mesh.material = getCachedMat(name, () => new THREE.MeshStandardMaterial({
+          name, color: 0xe2e8e8, roughness: 0.04, metalness: 0.96, envMapIntensity: 1.45,
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return false;
       } else if (name === 'Glass_Smoked_Pendant') {
-        mesh.material = new THREE.MeshPhysicalMaterial({
+        mesh.material = getCachedMat(name, () => new THREE.MeshPhysicalMaterial({
           name, color: 0x2b221a, transparent: true, opacity: 0.44,
-          roughness: 0.08, metalness: 0.08, depthWrite: false, envMapIntensity: 1.1,
-        });
+          roughness: 0.08, metalness: 0.08, depthWrite: false, envMapIntensity: 0.95,
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return true;
       } else if (name === 'Fabric_Sheer_Linen') {
-        mesh.material = new THREE.MeshStandardMaterial({
+        mesh.material = getCachedMat(name, () => new THREE.MeshStandardMaterial({
           name, color: 0xf2ede4, transparent: true, opacity: 0.52,
           roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide, depthWrite: false,
-        });
+        }));
         mesh.castShadow = false;
         mesh.receiveShadow = false;
-        return;
+        return true;
       } else if (name === 'Glass_Amber_Dispenser') {
         old.color.setHex(0x6b3414);
         old.roughness = 0.14;
@@ -739,6 +898,7 @@
       mesh.name = name;
       scene.add(mesh);
       walkables.push(mesh);
+      noAOMeshes.push(mesh);
       return mesh;
     }
 
@@ -755,10 +915,10 @@
       'WalkRamp_Stair2'
     );
 
-    const WALKABLE_PATTERNS = ['_Floor_', 'L2_Mezzanine_Floor', 'L2_Mezzanine_Slab', 'L2_L3_Slab_', 'L1_BaseSlab', 'Stair1_Tread_', 'Stair2_Tread_', 'Bath_Shower_Tray'];
+    const WALKABLE_PATTERNS = ['_Floor_', 'L2_Mezzanine_Floor', 'L2_Mezzanine_Slab', 'L2_L3_Slab_', 'L1_BaseSlab', 'Stair1_Tread_', 'Stair2_Tread_', 'Stair1_Vinyl_', 'Stair2_Vinyl_', 'Bath_Shower_Tray'];
     const NON_COLLIDER_PATTERNS = [
       '_Floor_', 'L2_Mezzanine_Floor', 'L2_Mezzanine_Slab', 'L2_Mezzanine_SteelFascia', 'L2_L3_Slab_', 'L1_BaseSlab',
-      'Stair1_Tread_', 'Stair2_Tread_', 'Bath_Shower_Tray', 'Diffuser_', 'Threshold', 'Handle', 'Closer', 'Deadbolt',
+      'Stair1_Tread_', 'Stair2_Tread_', 'Stair1_Riser_', 'Stair2_Riser_', 'Stair1_Vinyl_', 'Stair2_Vinyl_', 'Bath_Shower_Tray', 'Diffuser_', 'Threshold', 'Handle', 'Closer', 'Deadbolt',
       'BotTrack', 'TopTrack', 'Roof_Slab_Main',
       'Bath_Tile_', 'Bath_Limewash_', 'L3_WallSkin_', '_Leaf', 'Faucet', 'Sconce', 'Socket', 'Outlet',
       'Flush', 'Bidet', 'Rain', 'Drain', 'Trim', 'WinHandle', 'Hinge', 'Lever', 'Rosette', 'Stem',
@@ -780,9 +940,14 @@
       '../scenes/loft_shell.glb',
       (gltf) => {
         const root = gltf.scene;
+        root.updateMatrixWorld(true);
+        const batches = new Map();
+        let rawCount = 0;
+
         root.traverse((obj) => {
-          if (!obj.isMesh) return;
-          upgradeMaterial(obj);
+          if (!obj.isMesh || !obj.geometry) return;
+          rawCount += 1;
+          const isNoAO = upgradeMaterial(obj) === true;
           const n = obj.name || '';
           if (WALKABLE_PATTERNS.some((p) => n.includes(p))) {
             walkables.push(obj);
@@ -790,12 +955,76 @@
           if (!NON_COLLIDER_PATTERNS.some((p) => n.includes(p))) {
             colliders.push(obj);
           }
-          // Overhead clearance blockers (exclude transparent glazing & ground floor)
           if (n.includes('Slab') || n.includes('Ceiling') || n.includes('Bulkhead') || n.includes('Soffit') || n.includes('BottomStringer') || n.includes('Tread_') || n.includes('L3_CorniceLedge')) {
             ceilings.push(obj);
           }
+          const mat = obj.material;
+          const key = `${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isNoAO ? 1 : 0}`;
+          let b = batches.get(key);
+          if (!b) {
+            b = { mat, cast: obj.castShadow, recv: obj.receiveShadow, isNoAO, meshes: [] };
+            batches.set(key, b);
+          }
+          b.meshes.push(obj);
         });
-        scene.add(root);
+
+        // Merge 1,150+ static meshes by material into ~60 draw calls (20x faster WebGL & GTAO!)
+        const mergedGroup = new THREE.Group();
+        let mergedCount = 0;
+        for (const b of batches.values()) {
+          if (b.meshes.length === 1) {
+            const m = b.meshes[0];
+            const g = m.geometry.clone();
+            g.applyMatrix4(m.matrixWorld);
+            const single = new THREE.Mesh(g, b.mat);
+            single.castShadow = b.cast;
+            single.receiveShadow = b.recv;
+            single.matrixAutoUpdate = false;
+            mergedGroup.add(single);
+            if (b.isNoAO) noAOMeshes.push(single);
+            mergedCount += 1;
+            continue;
+          }
+          // Find common vertex attributes across the batch so mergeGeometries never fails
+          const commonAttrs = ['position', 'normal', 'uv'].filter((a) =>
+            b.meshes.every((m) => !!m.geometry.attributes[a])
+          );
+          const geos = [];
+          for (const m of b.meshes) {
+            const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+            g.applyMatrix4(m.matrixWorld);
+            for (const attr of Object.keys(g.attributes)) {
+              if (!commonAttrs.includes(attr)) g.deleteAttribute(attr);
+            }
+            geos.push(g);
+          }
+          const mergedGeo = mergeGeometries(geos, false);
+          geos.forEach((g) => g.dispose());
+          if (mergedGeo) {
+            const batched = new THREE.Mesh(mergedGeo, b.mat);
+            batched.castShadow = b.cast;
+            batched.receiveShadow = b.recv;
+            batched.matrixAutoUpdate = false;
+            mergedGroup.add(batched);
+            if (b.isNoAO) noAOMeshes.push(batched);
+            mergedCount += 1;
+          } else {
+            for (const m of b.meshes) {
+              const g = m.geometry.clone();
+              g.applyMatrix4(m.matrixWorld);
+              const fallback = new THREE.Mesh(g, b.mat);
+              fallback.castShadow = b.cast;
+              fallback.receiveShadow = b.recv;
+              fallback.matrixAutoUpdate = false;
+              mergedGroup.add(fallback);
+              if (b.isNoAO) noAOMeshes.push(fallback);
+              mergedCount += 1;
+            }
+          }
+        }
+        scene.add(mergedGroup);
+        renderer.shadowMap.needsUpdate = true;
+        console.log(`[Loft] Batched ${rawCount} meshes -> ${mergedCount} draw calls`);
         btnStart.disabled = false;
         btnStart.textContent = 'Start Walkthrough';
         loadingStatus.textContent = 'Ready ✓';
@@ -885,6 +1114,7 @@
       const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), ghostEdge);
       edges.position.copy(center);
       scaleGroup.add(mesh, edges);
+      noAOMeshes.push(mesh, edges);
     }
     scene.add(scaleGroup);
 
@@ -935,6 +1165,7 @@
     let lastMouseX = 0, lastMouseY = 0;
 
     const overlay = document.getElementById('overlay');
+    const btnQuality = document.getElementById('btn-quality');
     const btnFov = document.getElementById('btn-fov');
     const btnScale = document.getElementById('btn-scale');
     const btnMode = document.getElementById('btn-mode');
@@ -970,6 +1201,12 @@
       btnMode.textContent = player.flyMode ? 'Fly (F)' : 'Walk (F)';
       btnMode.classList.toggle('active', player.flyMode);
     }
+    function toggleRealism() {
+      realismMode = !realismMode;
+      btnQuality.textContent = realismMode ? 'Realism (R)' : 'Fast (R)';
+      btnQuality.classList.toggle('active', realismMode);
+    }
+    btnQuality.addEventListener('click', toggleRealism);
     btnFov.addEventListener('click', cycleFov);
     btnScale.addEventListener('click', toggleScaleGuides);
     btnMode.addEventListener('click', toggleFlyMode);
@@ -1011,6 +1248,7 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyR') { toggleRealism(); return; }
       if (e.code === 'KeyF') { toggleFlyMode(); return; }
       if (e.code === 'KeyL') { applyLightingMood(!eveningMode); return; }
       if (e.code === 'KeyV') { cycleFov(); return; }
@@ -1104,6 +1342,9 @@
     const move = new THREE.Vector3();
     const cand = new THREE.Vector3();
     let hudTimer = 0;
+    let fpsFrames = 0;
+    let fpsTime = 0;
+    let currentFps = 60;
 
     function update(dt) {
       const crouch = keys.has('KeyC') || keys.has('ControlLeft');
@@ -1185,13 +1426,21 @@
 
       syncCamera();
 
+      fpsFrames += 1;
+      fpsTime += dt;
+      if (fpsTime >= 0.5) {
+        currentFps = Math.round(fpsFrames / fpsTime);
+        fpsFrames = 0;
+        fpsTime = 0;
+      }
+
       hudTimer += dt;
       if (hudTimer > 0.14) {
         hudTimer = 0;
         roomLabelEl.textContent = detectRoomLabel(player.feet);
         const modeTxt = player.flyMode ? 'Fly' : (crouch ? 'Crouch' : 'Walk');
         const elev = (player.feet.y + player.eyeHeight).toFixed(2);
-        statusMetaEl.textContent = `Height ${Math.round(PERSON_HEIGHT * 100)} cm · eye ${player.eyeHeight.toFixed(2)} m · ${modeTxt} (+${elev} m)`;
+        statusMetaEl.textContent = `Height ${Math.round(PERSON_HEIGHT * 100)} cm · ${modeTxt} (+${elev} m) · ${currentFps} FPS`;
       }
     }
 
@@ -1199,13 +1448,23 @@
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
       update(dt);
-      renderer.render(scene, camera);
+      if (realismMode) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
     }
     animate();
 
     window.addEventListener('resize', () => {
       updateCameraFov();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      renderer.setSize(w, h);
+      composer.setSize(w, h);
+      gtaoPass.setSize(w, h);
+      bloomPass.setSize(w, h);
+      smaaPass.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
     });
   </script>
 </body>

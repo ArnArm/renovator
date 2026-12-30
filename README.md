@@ -54,6 +54,7 @@ Your browser opens automatically at **`http://127.0.0.1:8312/`**:
 | Mouse (click scene) or Drag | Look around 360° |
 | `Shift` / `C` | Walk faster / Crouch |
 | `1` – `8` | Instant teleport to Living, Kitchen, Powder WC, Mezzanine, L3 Hall, Master Bed, Kids' Room, or L3 Bath |
+| `R` | Toggle `Realism` post-processing (GTAO contact shadows + Bloom + SMAA) vs. `Fast` mode |
 | `V` | Cycle Field of View (`Natural 96°` / `Wide 108°` / `Classic 84°`) |
 | `M` | Toggle 1:1 furniture scale reference guides |
 | `F` | Toggle Walk / Fly mode (`Q` / `E` vertical movement in Fly mode) |
@@ -172,8 +173,9 @@ External 4K texture downloads break portability, bloat Git repos, and look subtl
   - `burgundy_tile` — 1024×1024 handcrafted `8 × 8 cm` glazed burgundy ceramic tiles with pillowed rims, pooled glaze edges, per-tile kiln variation, and recessed matte grout.
   - `burgundy_sofa` — 1024×1024 muted smoky-burgundy architectural wool-bouclé basket weave.
   - `ayous_ceiling` — 8-strip knot-free thermo-ayous board atlas.
+  - `stair_woven_vinyl` — 1024×1024 architectural 2×2 basketweave burgundy-charcoal woven vinyl treads (Bolon / 2tec2 style), paired with closed matte-black Valchromat stair risers.
   - `charred_wood` & `raw_stainless_plate` — Shou-Sugi-Ban charred desk slab and brushed raw stainless steel.
-  - `cognac_sill` & `door_wood` — Dark roasted cherry-mahogany sills and chestnut interior doors.
+  - `cognac_sill`, `door_wood` & `walnut_veneer` — Dark roasted cherry-mahogany window sills and a unified photo-matched golden-amber wood veneer shared across interior doors, kitchen cabinetry, and built-in wardrobes.
 
 Because `build_loft_shell.py` calls `ensure_textures()` automatically, `textures/` is gitignored and recreated on demand whenever you rebuild — while `scenes/loft_shell.blend` packs all maps internally so it opens cleanly on any machine immediately.
 
@@ -209,7 +211,11 @@ Never render 16 full-quality views after a small tweak. Always work in two speed
 What makes a walkthrough actually useful for real renovation decisions (not just a gimmick):
 - **True human scale (`PERSON_HEIGHT = 1.80 m`, `EYE_HEIGHT = 1.68 m`):** Immediately reveals whether a mezzanine feels claustrophobic (`1.92 m` clear height) or whether an L3 concrete beam (`1.80 m` clearance) blocks window views.
 - **Continuous stair elevation solver:** Automatically interpolates feet `Z` up both flights (`L1 → L2` and `L2 → L3`) while enforcing wall AABB collision boxes so you feel true hallway widths and kitchen island clearances (`90+ cm` walkways).
-- **Real-world lighting & tone mapping:** `ACESFilmicToneMapping`, directional sun + hemisphere sky bounce + subtle interior fill lights, with a live `L` toggle between northern daylight and warm golden-hour sun.
+- **Photoreal real-time rendering pipeline (`Realism` mode, toggleable with `R`):**
+  - `THREE.AgXToneMapping` + a custom `PMREMGenerator` architectural reflection probe so brushed stainless steel and chrome reflect realistically without milky glare on wood or tiles.
+  - HDR `EffectComposer` (`HalfFloatType`) combining `GTAOPass` (real-time Ground-Truth Ambient Occlusion contact shadows with sky, clear glass, and walk ramps excluded), restrained `UnrealBloomPass` (gentle glow strictly on emissive Akari lanterns & LEDs), `OutputPass`, and `SMAAPass` anti-aliasing.
+  - Live `L` lighting mood toggle between northern daylight and warm golden-hour sun, plus 7 carefully spaced anti-hotspot interior fill lights.
+- **60 FPS performance engineering:** Static loft meshes are batched by material via `mergeGeometries()` to slash WebGL draw calls, 2K sun shadow maps are baked statically (`shadowMap.autoUpdate = false`, updating only on load or mood change), and the HUD status bar displays live FPS alongside an instant `R` toggle between `Realism` and `Fast` mode.
 - **Instant room teleports (`1`–`8`) & FOV cycling (`V`):** Compare natural human FOV (`96°`) against camera-like narrow FOV (`84°`) to avoid the wide-angle distortion trap common in real-estate renders.
 
 ---

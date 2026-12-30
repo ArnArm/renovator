@@ -1614,11 +1614,11 @@ def build_l2_mezzanine_lounge_and_desk(mats, cols, geom, add_box):
     Z_HVAC = 3.340
     Z_CEIL = 4.215
 
-    # --- A. 6-DOOR SMOKED ALPINE EUCALYPTUS (#5E7065) CABINET UNDER STAIR 2 ---
+    # --- A. 6-DOOR BUILT-IN CABINET UNDER STAIR 2 (cleanly clears closed black stair risers!) ---
     def z_stair2_under(x_val):
-        return min(Z_CEIL, 2.365 + (4.120 - x_val) * 0.66724)
+        return min(Z_CEIL, 2.240 + (4.120 - x_val) * 0.66475)
 
-    s2_x0, s2_x1 = 0.555, 3.720
+    s2_x0, s2_x1 = 0.555, 3.680
     add_box("Furn_L2_Stair2CornerFill", 0.004, 0.555, 0.165, 1.102, Z2, Z_CEIL, col, mats["eucalyptus_matte"])
     add_box("Furn_L2_Stair2CabPlinth", s2_x0, s2_x1, 0.165, 1.065, Z2, Z2 + 0.065, col, mats["black_steel"])
     add_sloped_box_y("Furn_L2_Stair2CabBody", s2_x0, s2_x1, 0.165, 1.076, Z2 + 0.065, z_stair2_under(s2_x0), z_stair2_under(s2_x1), col, mats["eucalyptus_matte"])

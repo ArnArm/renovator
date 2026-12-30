@@ -403,7 +403,7 @@ def build_materials():
     # Photo-calibrated PBR image materials for Level 3 (100% identical in Cycles AND Three.js!)
     mats["oak_parquet"] = make_pbr_image_mat("Floor_Smoked_Oak_Parquet", "oak_parquet", normal_strength=0.28, spec=0.52)
     mats["cognac_sill"] = make_pbr_image_mat("Wood_Cognac_Windowsill", "cognac_sill", normal_strength=0.32, spec=0.55)
-    mats["door_wood"] = make_pbr_image_mat("Door_Warm_Wood", "door_wood", normal_strength=0.35, spec=0.48)
+    mats["door_wood"] = make_pbr_image_mat("Door_Warm_Wood", "door_wood", normal_strength=0.22, spec=0.52)
     mats["bath_fluted"] = make_pbr_image_mat("Bath_Fluted_Stone_Tile", "bath_fluted", normal_strength=1.15, spec=0.45)
     mats["bath_smooth"] = make_pbr_image_mat("Bath_Smooth_Stone_Tile", "bath_smooth", normal_strength=0.45, spec=0.45)
     mats["bath_tile_l3"] = make_pbr_image_mat("Floor_L3_Bath_BrownTile", "bath_brown_tile", normal_strength=0.55, spec=0.52)
@@ -435,8 +435,10 @@ def build_materials():
     bsdf.inputs["Roughness"].default_value = 0.52
     mats["bath_tile"] = m_tile
 
-    # Structural black steel stairs
+    # Structural black steel stairs + matte-black closed Valchromat risers + woven burgundy-charcoal vinyl treads
     mats["black_steel"] = make_principled("Steel_Black_Stairs", "#1A1B1E", rough=0.38, metallic=0.82)
+    mats["stair_riser_black"] = make_principled("Stair_Riser_Valchromat_Black", "#16171A", rough=0.68, metallic=0.10, spec=0.36)
+    mats["stair_woven_vinyl"] = make_pbr_image_mat("Stair_Woven_Vinyl_Burgundy", "stair_woven_vinyl", normal_strength=0.45, spec=0.48)
     # White PVC window frames & mezzanine steel trim
     mats["white_frame"] = make_principled("Frame_White_PVC", "#F2F1EC", rough=0.30)
     # Interior door frames: warm cream slightly creamier than L3 walls (#ECE4D5), while door leaves stay warm wood!
@@ -573,7 +575,7 @@ def build_materials():
     mats["burgundy_tile"] = make_pbr_image_mat("Tile_Kitchen_Burgundy", "burgundy_tile", normal_strength=0.88, spec=0.72)
     mats["burgundy_sofa"] = make_pbr_image_mat("Fabric_Muted_Burgundy_Sofa", "burgundy_sofa", normal_strength=0.72, spec=0.16)
     mats["boucle_oatmeal"] = make_pbr_image_mat("Fabric_Boucle_Oatmeal", "boucle_oatmeal", normal_strength=0.65, spec=0.20)
-    mats["walnut_veneer"] = make_pbr_image_mat("Wood_Walnut_Veneer", "walnut_veneer", normal_strength=0.40, spec=0.48)
+    mats["walnut_veneer"] = make_pbr_image_mat("Wood_Walnut_Veneer", "walnut_veneer", normal_strength=0.22, spec=0.52)
 
     # Museum-Grade 8-Piece Fine-Art Gallery Atlas (4096x2048 A0..A7 + Impasto/Relief Normal Map!)
     m_art = bpy.data.materials.new("Art_Gallery_Atlas")
@@ -1512,12 +1514,21 @@ def compute_enclosing_stringer_bounds(tread_corners_2d, u_bot, u_top, z_bot, z_t
 def build_stairs(mats, cols):
     col = cols["stairs"]
     steel = mats["black_steel"]
+    riser_mat = mats["stair_riser_black"]
+    vinyl_mat = mats["stair_woven_vinyl"]
+    riser_t = 0.016        # 16 mm matte-black Valchromat closed risers (mechanically fixed from rear)
+    vinyl_t = 0.004        # ~3-4 mm Bolon/2tec2 woven architectural vinyl inlay on flat tread top
+    nose_margin = 0.015    # 15 mm exposed black steel front nose (avoids bent front edge!)
+    side_margin = 0.010    # 10 mm crisp black steel perimeter frame along both stringers
+    uv_vinyl = 4.2         # 0.24 m repeat (~3.75 mm yarn pitch, authentic Bolon/2tec2 scale!)
 
     # -------------------------------------------------------------------------
     # STAIR 1: L1 -> L2 along Right Wall (X = 4.44 .. 5.52), ascending -Y (6.35 -> 3.35)
     # -------------------------------------------------------------------------
     s1_x0, s1_x1 = 4.440, 5.520
     s1_frame_t = 0.075
+    s1_tx0 = s1_x0 + s1_frame_t - 0.005
+    s1_tx1 = s1_x1 - 0.04
     y_bot, y_top = 6.350, L2_DEPTH_Y
     z_bot, z_top = Z_L1, Z_L2
     n_risers = 12
@@ -1534,9 +1545,31 @@ def build_stairs(mats, cols):
         yb = yf - tread_d
         s1_corners.extend([(yf, zk), (yb, zk), (yf, zk - tread_t), (yb, zk - tread_t)])
         add_box_bounds(
-            f"Stair1_Tread_{k:02d}", s1_x0 + s1_frame_t - 0.005, s1_x1 - 0.04,
+            f"Stair1_Tread_{k:02d}", s1_tx0, s1_tx1,
             yb, yf, zk - tread_t, zk, col, steel, bevel=0.002
         )
+        # Closed matte-black Valchromat riser below tread k (recessed 10 mm behind tread nose, zero gaps!)
+        z_r0 = z_bot if k == 1 else (z_bot + (k - 1) * rise - 0.004)
+        z_r1 = zk - tread_t + 0.003
+        y_rf = yf - 0.010
+        y_rb = y_rf - riser_t
+        add_box_bounds(
+            f"Stair1_Riser_{k:02d}", s1_tx0, s1_tx1,
+            y_rb, y_rf, z_r0, z_r1, col, riser_mat
+        )
+        # Architectural woven vinyl tread pad (subtle dark smoked burgundy/charcoal Bolon weave)
+        y_next_riser = (y_bot - k * going - 0.010) if k < n_treads else y_top
+        add_box_bounds(
+            f"Stair1_Vinyl_{k:02d}", s1_tx0 + side_margin, s1_tx1 - side_margin,
+            y_next_riser + 0.001, yf - nose_margin, zk, zk + vinyl_t,
+            col, vinyl_mat, bevel=0.0012, uv_scale=uv_vinyl
+        )
+    # Top riser (#12) sealing Stair 1 cleanly from Tread 11 up to Level 2 mezzanine deck
+    add_box_bounds(
+        "Stair1_Riser_12", s1_tx0, s1_tx1,
+        y_top - riser_t, y_top, z_bot + n_treads * rise - 0.004, z_top - 0.002,
+        col, riser_mat
+    )
 
     p1_bot, p1_top, s1_str_w = compute_enclosing_stringer_bounds(s1_corners, y_bot, y_top, z_bot, z_top)
     add_tilted_rect_loop(
@@ -1566,6 +1599,8 @@ def build_stairs(mats, cols):
     # -------------------------------------------------------------------------
     s2_y0, s2_y1 = 0.120, 1.180
     s2_frame_t = 0.075
+    s2_ty0 = s2_y0 + 0.04
+    s2_ty1 = s2_y1 - s2_frame_t + 0.005
     x_bot, x_top = 4.120, L3_STAIR_X0
     z2_bot, z2_top = Z_L2, Z_L3
     n2_risers = 12
@@ -1582,8 +1617,30 @@ def build_stairs(mats, cols):
         s2_corners.extend([(xf, zk), (xb, zk), (xf, zk - tread_t), (xb, zk - tread_t)])
         add_box_bounds(
             f"Stair2_Tread_{k:02d}", xb, xf,
-            s2_y0 + 0.04, s2_y1 - s2_frame_t + 0.005, zk - tread_t, zk, col, steel, bevel=0.002
+            s2_ty0, s2_ty1, zk - tread_t, zk, col, steel, bevel=0.002
         )
+        # Closed matte-black Valchromat riser below tread k (hides L2 wardrobe & HVAC ducts 100%!)
+        z_r0 = z2_bot if k == 1 else (z2_bot + (k - 1) * rise2 - 0.004)
+        z_r1 = zk - tread_t + 0.003
+        x_rf = xf - 0.010
+        x_rb = x_rf - riser_t
+        add_box_bounds(
+            f"Stair2_Riser_{k:02d}", x_rb, x_rf,
+            s2_ty0, s2_ty1, z_r0, z_r1, col, riser_mat
+        )
+        # Architectural woven vinyl tread pad (rotated 90° so weft runs across step width consistently!)
+        x_next_riser = (x_bot - k * going2 - 0.010) if k < n2_treads else x_top
+        add_box_bounds(
+            f"Stair2_Vinyl_{k:02d}", x_next_riser + 0.001, xf - nose_margin,
+            s2_ty0 + side_margin, s2_ty1 - side_margin, zk, zk + vinyl_t,
+            col, vinyl_mat, bevel=0.0012, uv_scale=uv_vinyl, uv_rot90=True
+        )
+    # Top riser (#12) sealing Stair 2 cleanly right up to Level 3 oak parquet landing
+    add_box_bounds(
+        "Stair2_Riser_12", x_top - riser_t, x_top,
+        s2_ty0, s2_ty1, z2_bot + n2_treads * rise2 - 0.004, z2_top - 0.002,
+        col, riser_mat
+    )
 
     p2_bot, p2_top, s2_str_w = compute_enclosing_stringer_bounds(s2_corners, x_bot, x_top, z2_bot, z2_top)
     add_tilted_rect_loop(
@@ -1968,7 +2025,7 @@ def configure_cycles(samples=64, res_x=1280, res_y=854):
 
 def ensure_textures():
     """Auto-generate procedural PBR textures if textures/ is missing or incomplete."""
-    required = ("charred_wood_col.png", "burgundy_tile_col.png", "burgundy_sofa_col.png")
+    required = ("charred_wood_col.png", "burgundy_tile_col.png", "burgundy_sofa_col.png", "stair_woven_vinyl_col.png")
     if all(os.path.exists(os.path.join(TEX_DIR, f)) for f in required):
         return
     import subprocess
