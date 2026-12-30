@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3-Level Loft — Interactive 1:1 3D Walkthrough</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23101216'/><path d='M16 6l10 6v12l-10 6-10-6V12l10-6z' fill='none' stroke='%23d97736' stroke-width='2.4'/><path d='M16 6v12m0 0l10-6m-10 6L6 12' stroke='%23d97736' stroke-width='1.8'/></svg>">
+  <style>
+    :root {
+      --bg-glass: rgba(18, 20, 24, 0.72);
+      --bg-glass-hover: rgba(34, 38, 46, 0.86);
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #f4f2ee;
+      --muted: rgba(244, 242, 238, 0.68);
+      --accent: #d98348;
+      --accent-soft: rgba(217, 131, 72, 0.22);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #14161a;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      color: var(--text);
+      user-select: none;
+    }
+    #canvas-host { position: fixed; inset: 0; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Minimal crosshair while pointer-locked */
+    #crosshair {
+      position: fixed; left: 50%; top: 50%;
+      width: 6px; height: 6px; margin: -3px 0 0 -3px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.78);
+      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      z-index: 5;
+    }
+    body.locked #crosshair { opacity: 1; }
+
+    /* Top HUD */
+    #hud-top {
+      position: fixed; top: 16px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none;
+      z-index: 10;
+      transition: opacity 0.2s ease;
+    }
+    body.hud-hidden #hud-top,
+    body.hud-hidden #hud-bottom { opacity: 0; pointer-events: none; }
+
+    .pill {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      line-height: 1.2;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+    }
+    .room-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      flex-shrink: 0;
+    }
+    #room-label { font-weight: 600; letter-spacing: 0.01em; }
+    #status-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+    .controls-right {
+      display: flex; gap: 8px; pointer-events: auto;
+    }
+    .btn {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: var(--text);
+      font: inherit; font-size: 12.5px; font-weight: 500;
+      padding: 8px 12px; border-radius: 10px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+    }
+    .btn:hover { background: var(--bg-glass-hover); border-color: rgba(255, 255, 255, 0.28); }
+    .btn:active { transform: scale(0.97); }
+    a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+    .btn.active {
+      background: var(--accent-soft);
+      border-color: rgba(217, 131, 72, 0.65);
+      color: #ffd9be;
+    }
+
+    /* Bottom quick-room teleport bar */
+    #hud-bottom {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+      padding: 6px;
+      border-radius: 14px;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
+      z-index: 10;
+      max-width: calc(100vw - 24px);
+      transition: opacity 0.2s ease;
+    }
+    .room-btn {
+      appearance: none; border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font: inherit; font-size: 12.5px; font-weight: 500;
+      padding: 7px 11px; border-radius: 9px;
+      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+    .room-btn:hover { background: rgba(255, 255, 255, 0.09); color: var(--text); }
+    .room-btn.current {
+      background: var(--accent-soft);
+      border-color: rgba(217, 131, 72, 0.55);
+      color: #ffe3ce;
+    }
+    .kbd {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding: 0 4px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.11);
+      color: rgba(255, 255, 255, 0.85);
+      font-size: 11px; font-weight: 600;
+    }
+
+    /* Welcome / Pause Overlay */
+    #overlay {
+      position: fixed; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at center, rgba(16, 18, 22, 0.35), rgba(12, 14, 18, 0.68));
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      z-index: 20;
+      transition: opacity 0.25s ease, visibility 0.25s ease;
+    }
+    #overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+
+    .card {
+      width: min(440px, calc(100vw - 32px));
+      padding: 28px 28px 24px;
+      border-radius: 20px;
+      background: rgba(20, 22, 27, 0.86);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+    }
+    .badge {
+      display: inline-block;
+      font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+      color: #f0ab78;
+      background: rgba(217, 131, 72, 0.16);
+      border: 1px solid rgba(217, 131, 72, 0.35);
+      padding: 4px 9px; border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    .card h1 {
+      font-size: 22px; font-weight: 650; letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .card p {
+      font-size: 13.5px; color: var(--muted); line-height: 1.5;
+      margin-bottom: 20px;
+    }
+    .primary-btn {
+      width: 100%;
+      appearance: none; border: none;
+      background: linear-gradient(135deg, #df884b, #c36b32);
+      color: #fff; font: inherit; font-size: 14.5px; font-weight: 600;
+      padding: 13px 18px; border-radius: 12px;
+      cursor: pointer;
+      box-shadow: 0 10px 26px rgba(195, 107, 50, 0.36);
+      transition: transform 0.12s ease, filter 0.15s ease;
+      margin-bottom: 18px;
+    }
+    .primary-btn:hover { filter: brightness(1.07); }
+    .primary-btn:active { transform: scale(0.985); }
+    .primary-btn:disabled { opacity: 0.55; cursor: wait; }
+
+    .keys-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px;
+      font-size: 12.5px; color: var(--muted);
+    }
+    .key-row { display: flex; align-items: center; gap: 8px; }
+    .key-row .kbd { min-width: 24px; height: 22px; padding: 0 6px; font-size: 11px; }
+
+    .hint-note {
+      margin-top: 14px; padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 12px; color: rgba(244, 242, 238, 0.55);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    #loading-status { color: #f0ab78; font-weight: 500; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+  <div id="crosshair"></div>
+
+  <div id="hud-top">
+    <div class="pill">
+      <span class="room-dot"></span>
+      <div>
+        <div id="room-label">L1 · Living Room</div>
+        <div id="status-meta">Height 180 cm · eye 1.68 m · Walk</div>
+      </div>
+    </div>
+    <div class="controls-right">
+      <a class="btn" href="../index.html" title="Back to Visualizations Gallery">&larr; Renders</a>
+      <button class="btn" id="btn-fov" title="Cycle field of view / perspective (V)">View: Natural (V)</button>
+      <button class="btn" id="btn-scale" title="Toggle 1:1 furniture scale reference boxes (M)">Scale (M)</button>
+      <button class="btn" id="btn-mode" title="Toggle walk / fly mode (F)">Walk (F)</button>
+      <button class="btn" id="btn-light" title="Toggle daylight / golden hour sun (L)">Daylight (L)</button>
+      <button class="btn" id="btn-help" title="Controls & Help">?</button>
+    </div>
+  </div>
+
+  <div id="hud-bottom" aria-label="Quick room jump bar"></div>
+
+  <div id="overlay">
+    <div class="card">
+      <span class="badge">3-Level Loft · 1:1 Parametric 3D Model</span>
+      <h1>Interactive Loft Walkthrough</h1>
+      <p>Explore all three floors at real 180 cm human scale (1.68 m eye level) with natural walking speed, stair climbing, wall collisions, and live daylight switching.</p>
+      <button class="primary-btn" id="btn-start" disabled>Loading 3D model...</button>
+      <div class="keys-grid">
+        <div class="key-row"><span class="kbd">WASD</span> / <span class="kbd">↑↓←→</span> Move</div>
+        <div class="key-row"><span class="kbd">Mouse</span> Look 360°</div>
+        <div class="key-row"><span class="kbd">Shift</span> Walk faster</div>
+        <div class="key-row"><span class="kbd">C</span> Crouch</div>
+        <div class="key-row"><span class="kbd">V</span> Field of View (FOV)</div>
+        <div class="key-row"><span class="kbd">M</span> 1:1 scale guides</div>
+        <div class="key-row"><span class="kbd">F</span> Walk / Fly mode</div>
+        <div class="key-row"><span class="kbd">1–8</span> Jump to room</div>
+      </div>
+      <div class="hint-note">
+        <span><span class="kbd">Esc</span> releases cursor · click &amp; drag also looks around</span>
+        <span id="loading-status">Loading…</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // =========================================================================
+    // 1. RENDERER, SCENE, SKY & CAMERA
+    // =========================================================================
+    const host = document.getElementById('canvas-host');
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdbe4ee);
+
+    // Subtle physically based IBL environment for realistic reflections on stairs, sills & glass
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.42;
+
+    const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.06, 120);
+    camera.rotation.order = 'YXZ';
+
+    // Aspect-compensated horizontal FOV so rooms keep true real-world proportions in wide AND narrow windows!
+    const FOV_PRESETS = [
+      { name: 'Natural', hFovDeg: 96 },
+      { name: 'Wide',    hFovDeg: 108 },
+      { name: 'Classic', hFovDeg: 84 },
+    ];
+    let fovPresetIdx = 0;
+    function updateCameraFov() {
+      const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+      const hRad = THREE.MathUtils.degToRad(FOV_PRESETS[fovPresetIdx].hFovDeg);
+      const vRad = 2 * Math.atan(Math.tan(hRad / 2) / Math.max(aspect, 0.72));
+      camera.aspect = aspect;
+      camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(vRad), 66, 98);
+      camera.updateProjectionMatrix();
+      const b = document.getElementById('btn-fov');
+      if (b) b.textContent = `View: ${FOV_PRESETS[fovPresetIdx].name} (V)`;
+    }
+    updateCameraFov();
+
+    // =========================================================================
+    // 2. PROCEDURAL DAYLIGHT SKY DOME & LIGHTING (Day / Golden Hour Toggle)
+    // =========================================================================
+    const skyUniforms = {
+      topColor: { value: new THREE.Color(0x95bce2) },
+      horizonColor: { value: new THREE.Color(0xe1e9f2) },
+      groundColor: { value: new THREE.Color(0xcfd5dc) },
+      sunDir: { value: new THREE.Vector3(0.32, 0.46, -0.83).normalize() },
+      sunColor: { value: new THREE.Color(0xfff5e4) },
+    };
+    const skyGeo = new THREE.SphereGeometry(65, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: skyUniforms,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 groundColor;
+        uniform vec3 sunDir;
+        uniform vec3 sunColor;
+        varying vec3 vWorldDir;
+        void main() {
+          vec3 d = normalize(vWorldDir);
+          float h = d.y;
+          vec3 col = h >= 0.0
+            ? mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55))
+            : mix(horizonColor, groundColor, smoothstep(0.0, -0.18, h));
+          float sunDot = max(dot(d, normalize(sunDir)), 0.0);
+          col += sunColor * (pow(sunDot, 28.0) * 0.22 + pow(sunDot, 360.0) * 0.65);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+    const hemiLight = new THREE.HemisphereLight(0xf2f7ff, 0xded3be, 0.88);
+    hemiLight.position.set(2.8, 10, -4.5);
+    scene.add(hemiLight);
+
+    // Real sunlight shining obliquely through the +Y (glTF -Z) loft facade windows
+    const sunLight = new THREE.DirectionalLight(0xfff6e8, 2.35);
+    sunLight.position.set(8.0, 11.5, -21.0);
+    sunLight.target.position.set(2.8, 2.2, -4.5);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 4;
+    sunLight.shadow.camera.far = 36;
+    sunLight.shadow.camera.left = -8.5;
+    sunLight.shadow.camera.right = 8.5;
+    sunLight.shadow.camera.top = 9.0;
+    sunLight.shadow.camera.bottom = -6.0;
+    sunLight.shadow.bias = -0.00045;
+    sunLight.shadow.normalBias = 0.025;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    // Gentle interior bounce fill lights (converted from Blender coords: x, z, -y)
+    const bl = (x, y, z) => new THREE.Vector3(x, z, -y);
+    const fillDefs = [
+      { pos: bl(2.75, 5.80, 3.85), intensity: 2.6, dist: 11.0, color: 0xfff8ee }, // L1 Living
+      { pos: bl(2.55, 4.08, 2.28), intensity: 1.5, dist: 5.5, color: 0xfff1dc },  // L1 Island pendant warm wash
+      { pos: bl(2.90, 6.00, 2.25), intensity: 1.5, dist: 8.5, color: 0xfff6e8 },  // L1 Ayous ceiling bounce fill
+      { pos: bl(3.75, 2.35, 1.50), intensity: 1.2, dist: 5.0, color: 0xffeed6 },  // L1 Kitchen under-cabinet wash
+      { pos: bl(3.10, 2.55, 1.96), intensity: 1.3, dist: 6.5, color: 0xfff4e4 },  // L1 Kitchen bay
+      { pos: bl(0.85, 1.25, 1.96), intensity: 1.2, dist: 4.8, color: 0xfff5e6 },  // L1 Entry hall
+      { pos: bl(4.95, 1.10, 1.85), intensity: 1.5, dist: 4.2, color: 0xffefd8 },  // L1 WC cove & pendant
+      { pos: bl(2.60, 2.00, 3.98), intensity: 2.0, dist: 7.5, color: 0xfff7ea },  // L2 Mezzanine
+      { pos: bl(1.45, 6.20, 6.45), intensity: 2.0, dist: 7.5, color: 0xfff9f0 },  // L3 Parents bedroom
+      { pos: bl(4.20, 5.80, 6.45), intensity: 2.1, dist: 8.0, color: 0xfff9f0 },  // L3 Kids bedroom
+      { pos: bl(3.25, 2.30, 6.52), intensity: 1.55, dist: 6.2, color: 0xfff5e4 }, // L3 Bath main
+      { pos: bl(1.48, 2.79, 6.36), intensity: 1.20, dist: 4.4, color: 0xffe9c8 }, // L3 Bath tub opal sconce
+      { pos: bl(4.80, 2.68, 6.52), intensity: 1.05, dist: 4.0, color: 0xfff6e8 }, // L3 Bath shower
+      { pos: bl(0.75, 3.30, 6.45), intensity: 1.4, dist: 5.5, color: 0xfff7ec },  // L3 Hallway
+      { pos: bl(4.95, 0.72, 6.42), intensity: 1.05, dist: 3.4, color: 0xfff5e6 }, // L3 Laundry
+    ];
+    const fillLights = fillDefs.map((d) => {
+      const l = new THREE.PointLight(d.color, d.intensity, d.dist, 1.55);
+      l.position.copy(d.pos);
+      scene.add(l);
+      return l;
+    });
+
+    let eveningMode = false;
+    function applyLightingMood(isEvening) {
+      eveningMode = isEvening;
+      if (isEvening) {
+        skyUniforms.topColor.value.setHex(0x4b6a94);
+        skyUniforms.horizonColor.value.setHex(0xf2be91);
+        skyUniforms.groundColor.value.setHex(0x887f7c);
+        skyUniforms.sunDir.value.set(0.55, 0.19, -0.81).normalize();
+        skyUniforms.sunColor.value.setHex(0xffb570);
+        sunLight.position.set(13.0, 5.8, -19.5);
+        sunLight.color.setHex(0xffc78e);
+        sunLight.intensity = 2.65;
+        hemiLight.color.setHex(0xd6dced);
+        hemiLight.groundColor.setHex(0xb8a898);
+        hemiLight.intensity = 0.62;
+        fillLights.forEach((l, i) => {
+          l.color.setHex(0xffdfba);
+          l.intensity = fillDefs[i].intensity * 1.15;
+        });
+        renderer.toneMappingExposure = 1.02;
+      } else {
+        skyUniforms.topColor.value.setHex(0x95bce2);
+        skyUniforms.horizonColor.value.setHex(0xe1e9f2);
+        skyUniforms.groundColor.value.setHex(0xcfd5dc);
+        skyUniforms.sunDir.value.set(0.32, 0.46, -0.83).normalize();
+        skyUniforms.sunColor.value.setHex(0xfff5e4);
+        sunLight.position.set(8.0, 11.5, -21.0);
+        sunLight.color.setHex(0xfff6e8);
+        sunLight.intensity = 2.35;
+        hemiLight.color.setHex(0xf2f7ff);
+        hemiLight.groundColor.setHex(0xc8c5be);
+        hemiLight.intensity = 0.88;
+        fillLights.forEach((l, i) => {
+          l.color.setHex(fillDefs[i].color);
+          l.intensity = fillDefs[i].intensity;
+        });
+        renderer.toneMappingExposure = 1.06;
+      }
+      document.getElementById('btn-light').textContent = isEvening ? 'Golden Hour (L)' : 'Daylight (L)';
+      document.getElementById('btn-light').classList.toggle('active', isEvening);
+    }
+
+    // =========================================================================
+    // 3. PBR MATERIAL ENHANCEMENT (PRESERVES EMBEDDED GLB IMAGE TEXTURES!)
+    // =========================================================================
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    function makeTileTextures(tones, groutHex, tileSizeM) {
+      const sz = 512;
+      const cCol = document.createElement('canvas'); cCol.width = sz; cCol.height = sz;
+      const g = cCol.getContext('2d');
+      const cBump = document.createElement('canvas'); cBump.width = sz; cBump.height = sz;
+      const gb = cBump.getContext('2d');
+
+      const cells = 2;
+      const step = sz / cells;
+      gb.fillStyle = '#d4d4d4';
+      gb.fillRect(0, 0, sz, sz);
+
+      let seed = 109;
+      const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+      for (let iy = 0; iy < cells; iy++) {
+        for (let ix = 0; ix < cells; ix++) {
+          g.fillStyle = tones[iy * cells + ix];
+          g.fillRect(ix * step, iy * step, step, step);
+          for (let k = 0; k < 260; k++) {
+            const x = ix * step + rand() * step;
+            const y = iy * step + rand() * step;
+            g.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.035)';
+            g.fillRect(x, y, 3 + rand() * 8, 3 + rand() * 8);
+          }
+        }
+      }
+      g.fillStyle = groutHex;
+      gb.fillStyle = '#303030';
+      for (let i = 0; i < cells; i++) {
+        g.fillRect(i * step, 0, 3, sz);
+        g.fillRect(0, i * step, sz, 3);
+        gb.fillRect(i * step, 0, 3, sz);
+        gb.fillRect(0, i * step, sz, 3);
+      }
+
+      const span = tileSizeM * cells;
+      const map = new THREE.CanvasTexture(cCol);
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(1 / span, 1 / span);
+      map.anisotropy = maxAniso;
+
+      const bump = new THREE.CanvasTexture(cBump);
+      bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
+      bump.repeat.set(1 / span, 1 / span);
+      return { map, bump };
+    }
+
+    const tileTex = makeTileTextures(['#5c5a56', '#565450', '#585652', '#5e5c58'], '#3b3a37', 0.45);
+
+    function upgradeMaterial(mesh) {
+      const old = mesh.material;
+      if (!old) return;
+      const name = old.name || '';
+
+      // Preserve embedded high-res PBR image maps exported inside loft_shell.glb!
+      if (old.map) {
+        old.map.anisotropy = maxAniso;
+        if (old.normalMap) old.normalMap.anisotropy = maxAniso;
+        if (old.roughnessMap) old.roughnessMap.anisotropy = maxAniso;
+        if (name === 'Floor_Smoked_Oak_Parquet') {
+          old.envMapIntensity = 0.55;
+        } else if (name === 'Wood_Cognac_Windowsill') {
+          old.envMapIntensity = 0.78;
+        } else if (name === 'Door_Warm_Wood') {
+          old.envMapIntensity = 0.48;
+        } else if (name === 'Bath_Fluted_Stone_Tile') {
+          old.envMapIntensity = 0.42;
+          if (old.normalScale) old.normalScale.set(1.25, 1.25);
+        } else if (name === 'Bath_Smooth_Stone_Tile') {
+          old.envMapIntensity = 0.40;
+        } else if (name === 'Floor_L3_Bath_BrownTile') {
+          old.envMapIntensity = 0.52;
+        } else if (name === 'Bath_Limewash_W2') {
+          old.envMapIntensity = 0.32;
+        } else if (name === 'Ceiling_Ayous_Wood') {
+          old.envMapIntensity = 0.56;
+        } else if (name === 'Floor_Microcement_Grey') {
+          old.envMapIntensity = 0.62;
+        } else if (name === 'Stone_Verde_Alpi') {
+          old.envMapIntensity = 0.78;
+        } else if (name === 'Stone_Kendo_Light') {
+          old.envMapIntensity = 0.44;
+        } else if (name === 'Wood_Walnut_Veneer') {
+          old.envMapIntensity = 0.56;
+        } else if (name === 'Fabric_Boucle_Oatmeal') {
+          old.envMapIntensity = 0.22;
+        } else if (name === 'Art_Gallery_Atlas') {
+          old.envMapIntensity = 0.25;
+        } else if (name === 'Loft_Wall_Plaster') {
+          old.envMapIntensity = 0.32;
+        } else if (name === 'Fabric_Espresso_Velvet' || name === 'Fabric_Moss_Boucle' || name === 'Fabric_Cotton_Graph' || name === 'Slab_Oxidized_Bronze') {
+          old.envMapIntensity = name === 'Slab_Oxidized_Bronze' ? 0.55 : 0.24;
+        } else if (name === 'Lantern_Washi_Paper') {
+          old.envMapIntensity = 0.20;
+          if (old.emissiveMap) old.emissiveIntensity = 0.75;
+        } else if (name.startsWith('Rug_')) {
+          old.envMapIntensity = 0.18;
+        } else if (name === 'Screen_Monitor_UI') {
+          old.emissiveMap = old.map;
+          old.emissive.setHex(0xffffff);
+          old.emissiveIntensity = 0.85;
+          old.roughness = 0.14;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          return;
+        } else {
+          old.envMapIntensity = 0.45;
+        }
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return;
+      }
+
+      if (name === 'Floor_Bath_GreyTile') {
+        mesh.material = new THREE.MeshStandardMaterial({
+          name, map: tileTex.map, bumpMap: tileTex.bump, bumpScale: 0.006,
+          roughness: 0.56, metalness: 0.02, envMapIntensity: 0.45,
+        });
+      } else if (name === 'Glass_Window_Clear') {
+        mesh.material = new THREE.MeshPhysicalMaterial({
+          name, color: 0xeaf4ff, transparent: true, opacity: 0.14,
+          roughness: 0.05, metalness: 0.05, reflectivity: 0.6,
+          depthWrite: false, envMapIntensity: 1.1,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Glass_Shower_Clear') {
+        mesh.material = new THREE.MeshPhysicalMaterial({
+          name, color: 0xe6f2f0, transparent: true, opacity: 0.16,
+          roughness: 0.04, metalness: 0.05, reflectivity: 0.75,
+          depthWrite: false, envMapIntensity: 1.3,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Glass_Mezzanine_Frosted') {
+        mesh.material = new THREE.MeshPhysicalMaterial({
+          name, color: 0xe6e9e8, transparent: true, opacity: 0.68,
+          roughness: 0.52, metalness: 0.0, depthWrite: false, envMapIntensity: 0.5,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        return;
+      } else if (name === 'Light_Sconce_WarmGlow' || name === 'LED_Warm_2700K') {
+        old.color.setHex(name === 'Light_Sconce_WarmGlow' ? 0xefe0b8 : 0xfff6e6);
+        old.emissive.setHex(0xffe2a8);
+        old.emissiveIntensity = name === 'Light_Sconce_WarmGlow' ? 1.25 : 2.0;
+        old.roughness = 0.25;
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Mirror_Architectural') {
+        mesh.material = new THREE.MeshStandardMaterial({
+          name, color: 0xe2e8e8, roughness: 0.04, metalness: 0.96, envMapIntensity: 1.55,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Glass_Smoked_Pendant') {
+        mesh.material = new THREE.MeshPhysicalMaterial({
+          name, color: 0x2b221a, transparent: true, opacity: 0.44,
+          roughness: 0.08, metalness: 0.08, depthWrite: false, envMapIntensity: 1.1,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Fabric_Sheer_Linen') {
+        mesh.material = new THREE.MeshStandardMaterial({
+          name, color: 0xf2ede4, transparent: true, opacity: 0.52,
+          roughness: 0.92, metalness: 0.0, side: THREE.DoubleSide, depthWrite: false,
+        });
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        return;
+      } else if (name === 'Glass_Amber_Dispenser') {
+        old.color.setHex(0x6b3414);
+        old.roughness = 0.14;
+        old.envMapIntensity = 0.9;
+      } else if (name === 'Ceiling_Ayous_ShadowBack') {
+        old.color.setHex(0x171616);
+        old.roughness = 0.92;
+        old.envMapIntensity = 0.12;
+      } else if (name === 'Door_Frame_Cream') {
+        old.color.setHex(0xe5d7c1);
+        old.roughness = 0.40;
+        old.envMapIntensity = 0.42;
+      } else if (name === 'Loft_L3_Bedroom_Wall') {
+        old.color.setHex(0xece4d5);
+        old.roughness = 0.87;
+        old.envMapIntensity = 0.34;
+      } else if (name === 'Loft_Wall_Plaster') {
+        old.color.setHex(0xeeebe4);
+        old.roughness = 0.88;
+        old.envMapIntensity = 0.35;
+      } else if (name === 'Precast_Concrete_Ceiling') {
+        old.color.setHex(0xe5e1d8);
+        old.roughness = 0.90;
+        old.envMapIntensity = 0.32;
+      } else if (name === 'Floor_Poured_Beige') {
+        old.color.setHex(0x9a9791);
+        old.roughness = 0.40;
+        old.envMapIntensity = 0.58;
+      } else if (name === 'Steel_Black_Stairs') {
+        old.color.setHex(0x1b1c20);
+        old.roughness = 0.38;
+        old.metalness = 0.72;
+        old.envMapIntensity = 1.15;
+      } else if (name === 'Metal_Brushed_Steel') {
+        old.color.setHex(0xbcbec0);
+        old.roughness = 0.24;
+        old.metalness = 0.90;
+        old.envMapIntensity = 1.25;
+      } else if (name === 'Metal_Bauhaus_Chrome') {
+        old.color.setHex(0xd6dadd);
+        old.roughness = 0.12;
+        old.metalness = 0.96;
+        old.envMapIntensity = 1.45;
+      } else if (name === 'Metal_Anodized_Alum') {
+        old.color.setHex(0xc2c6c9);
+        old.roughness = 0.26;
+        old.metalness = 0.88;
+        old.envMapIntensity = 1.15;
+      } else if (name === 'Metal_Aged_Brass') {
+        old.color.setHex(0xb88f4a);
+        old.roughness = 0.28;
+        old.metalness = 0.90;
+        old.envMapIntensity = 1.35;
+      } else if (name === 'Ceramic_White_Glossy') {
+        old.color.setHex(0xf7f7f5);
+        old.roughness = 0.10;
+        old.metalness = 0.02;
+        old.envMapIntensity = 0.85;
+      } else if (name === 'Taupe_Matte_FlushPlate') {
+        old.color.setHex(0x605b54);
+        old.roughness = 0.48;
+        old.metalness = 0.12;
+        old.envMapIntensity = 0.45;
+      } else if (name === 'Appliance_White_Enamel') {
+        old.color.setHex(0xf0f0ed);
+        old.roughness = 0.18;
+        old.metalness = 0.04;
+        old.envMapIntensity = 0.75;
+      } else if (name === 'Appliance_Black_Glass') {
+        old.color.setHex(0x101114);
+        old.roughness = 0.08;
+        old.metalness = 0.12;
+        old.envMapIntensity = 1.25;
+      } else if (name === 'Appliance_Dark_Drum') {
+        old.color.setHex(0x2c2f34);
+        old.roughness = 0.28;
+        old.metalness = 0.78;
+        old.envMapIntensity = 1.1;
+      } else if (name === 'Rubber_Dark_Matte') {
+        old.color.setHex(0x1d1e21);
+        old.roughness = 0.58;
+      } else if (name === 'Frame_White_PVC') {
+        old.color.setHex(0xf3f2ed);
+        old.roughness = 0.34;
+      }
+
+      const isOuterOpaque = !name.includes('Glass');
+      mesh.castShadow = isOuterOpaque;
+      mesh.receiveShadow = true;
+    }
+
+    // =========================================================================
+    // 4. WALKABLE SURFACES, SMOOTH STAIR RAMPS & COLLISION MESHES
+    // =========================================================================
+    const walkables = [];
+    const colliders = [];
+    const ceilings = [];
+
+    function addInvisibleRamp(p0, p1, p2, p3, name) {
+      const geo = new THREE.BufferGeometry();
+      const verts = new Float32Array([
+        p0.x, p0.y, p0.z,  p1.x, p1.y, p1.z,  p2.x, p2.y, p2.z,
+        p0.x, p0.y, p0.z,  p2.x, p2.y, p2.z,  p3.x, p3.y, p3.z,
+      ]);
+      geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = name;
+      scene.add(mesh);
+      walkables.push(mesh);
+      return mesh;
+    }
+
+    // Stair 1 smooth walkable ramp (L1 -> L2 along right wall X = 4.50..5.48, Y_bl = 6.38 -> 3.33)
+    addInvisibleRamp(
+      bl(4.50, 6.40, 0.00), bl(5.48, 6.40, 0.00),
+      bl(5.48, 3.33, 2.30), bl(4.50, 3.33, 2.30),
+      'WalkRamp_Stair1'
+    );
+    // Stair 2 smooth walkable ramp (L2 -> L3 along back wall Y_bl = 0.16..1.11, X_bl = 4.18 -> 1.16)
+    addInvisibleRamp(
+      bl(4.18, 0.16, 2.30), bl(4.18, 1.11, 2.30),
+      bl(1.16, 1.11, 4.44), bl(1.16, 0.16, 4.44),
+      'WalkRamp_Stair2'
+    );
+
+    const WALKABLE_PATTERNS = ['_Floor_', 'L2_Mezzanine_Floor', 'L2_Mezzanine_Slab', 'L2_L3_Slab_', 'L1_BaseSlab', 'Stair1_Tread_', 'Stair2_Tread_', 'Bath_Shower_Tray'];
+    const NON_COLLIDER_PATTERNS = [
+      '_Floor_', 'L2_Mezzanine_Floor', 'L2_Mezzanine_Slab', 'L2_Mezzanine_SteelFascia', 'L2_L3_Slab_', 'L1_BaseSlab',
+      'Stair1_Tread_', 'Stair2_Tread_', 'Bath_Shower_Tray', 'Diffuser_', 'Threshold', 'Handle', 'Closer', 'Deadbolt',
+      'BotTrack', 'TopTrack', 'Roof_Slab_Main',
+      'Bath_Tile_', 'Bath_Limewash_', 'L3_WallSkin_', '_Leaf', 'Faucet', 'Sconce', 'Socket', 'Outlet',
+      'Flush', 'Bidet', 'Rain', 'Drain', 'Trim', 'WinHandle', 'Hinge', 'Lever', 'Rosette', 'Stem',
+      'Knob', 'TowelWarmer', 'DoorSillStrip', 'TopBar', 'PipePlinth', 'Casing', 'Architrave', 'Jamb',
+      // Furnished home pass-through props & lightweight movable items (so walking never snags!)
+      'Rug', 'Curt', 'Pend', 'Chnd', 'Lamp', 'Book', 'Vase', 'Bowl', 'Jar', 'Mug', 'Soap', 'Art',
+      'Mir', 'FrameTV', 'Soundbar', 'Pill', 'Throw', 'Duvet', 'Shelf', 'Plant', 'Olive', 'Chair',
+      'Stool', 'Pouf', 'Coat', 'Hook', 'CutBoard', 'Espresso', 'LED', 'Mon', 'Laptop', 'Key',
+      'Mouse', 'DeskMat', 'TPBar', 'TPRoll', 'WallPad', 'Basket', 'Furn_WC1_Wall_', 'Furn_L1_KitBacksplash',
+      'ArtLight', 'AlcTray', 'Pull_', 'Armchair', 'Wassily', 'Akari', 'Kaiser', 'Vinyl', 'TT', 'HiFi', 'Amp',
+      'NowPlaying', 'Globe', 'Saucer', 'Pegboard', 'Disc_', 'Drum', 'Lip_',
+    ];
+
+    const btnStart = document.getElementById('btn-start');
+    const loadingStatus = document.getElementById('loading-status');
+
+    const loader = new GLTFLoader();
+    loader.load(
+      '../scenes/loft_shell.glb',
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((obj) => {
+          if (!obj.isMesh) return;
+          upgradeMaterial(obj);
+          const n = obj.name || '';
+          if (WALKABLE_PATTERNS.some((p) => n.includes(p))) {
+            walkables.push(obj);
+          }
+          if (!NON_COLLIDER_PATTERNS.some((p) => n.includes(p))) {
+            colliders.push(obj);
+          }
+          // Overhead clearance blockers (exclude transparent glazing & ground floor)
+          if (n.includes('Slab') || n.includes('Ceiling') || n.includes('Bulkhead') || n.includes('Soffit') || n.includes('BottomStringer') || n.includes('Tread_') || n.includes('L3_CorniceLedge')) {
+            ceilings.push(obj);
+          }
+        });
+        scene.add(root);
+        btnStart.disabled = false;
+        btnStart.textContent = 'Start Walkthrough';
+        loadingStatus.textContent = 'Ready ✓';
+        teleportTo(0);
+      },
+      (xhr) => {
+        if (xhr.total > 0) {
+          const pct = Math.round((xhr.loaded / xhr.total) * 100);
+          loadingStatus.textContent = `Loading ${pct}%`;
+        }
+      },
+      (err) => {
+        console.error('GLB load failed:', err);
+        btnStart.textContent = 'Failed to load 3D model';
+        loadingStatus.textContent = 'Error';
+      }
+    );
+
+    // =========================================================================
+    // 5. ROOM PRESETS & LIVE ROOM DETECTION
+    // =========================================================================
+    const PRESETS = [
+      { key: '1', label: 'L1 Living',      pos: bl(1.22, 5.05, 0.00), yaw: -0.58,             pitch: 0.02 },
+      { key: '2', label: 'L1 Kitchen',     pos: bl(0.85, 5.10, 0.00), yaw: Math.PI - 0.56,    pitch: -0.02 },
+      { key: '3', label: 'L1 Powder WC',   pos: bl(4.28, 1.28, 0.00), yaw: -Math.PI * 0.42,   pitch: -0.06 },
+      { key: '4', label: 'L2 Mezzanine',   pos: bl(4.75, 2.25, 2.30), yaw: Math.PI * 0.48,    pitch: -0.04 },
+      { key: '5', label: 'L3 Hallway',     pos: bl(0.62, 2.55, 4.44), yaw: -0.14,             pitch: -0.02 },
+      { key: '6', label: 'L3 Master Bed',  pos: bl(2.40, 5.30, 4.44), yaw: 0.44,              pitch: -0.03 },
+      { key: '7', label: 'L3 Kids Room',   pos: bl(4.20, 4.25, 4.44), yaw: 0.00,              pitch: -0.03 },
+      { key: '8', label: 'L3 Bathroom',    pos: bl(2.15, 1.85, 4.44), yaw: -Math.PI * 0.45,   pitch: -0.04 },
+    ];
+
+    const hudBottom = document.getElementById('hud-bottom');
+    const presetButtons = PRESETS.map((p, idx) => {
+      const b = document.createElement('button');
+      b.className = 'room-btn';
+      b.innerHTML = `<span class="kbd">${p.key}</span>${p.label}`;
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        teleportTo(idx);
+      });
+      hudBottom.appendChild(b);
+      return b;
+    });
+
+    function detectRoomLabel(pos) {
+      const x = pos.x, y = -pos.z, z = pos.y; // back to Blender meters!
+      if (z < 1.95) {
+        if (x > 4.42 && y >= 3.30 && y <= 6.45 && z > 0.18) return 'L1 → L2 · Stairs';
+        if (x > 4.02 && y < 1.95) return 'L1 · Powder Room (WC)';
+        if (y < 1.95) return 'L1 · Entry Hallway';
+        if (y < 3.35 && x > 1.35) return 'L1 · Kitchen Bay';
+        return 'L1 · Living Room';
+      }
+      if (z < 4.10) {
+        if (y < 1.22 && x >= 1.15 && x <= 4.25 && z > 2.42) return 'L2 → L3 · Stairs';
+        return x < 2.25 ? 'L2 · Mezzanine (Work Desk)' : 'L2 · Mezzanine (Lounge)';
+      }
+      if (y < 1.25 && x > 4.28) return 'L3 · Laundry Niche';
+      if (y < 3.25 && x > 1.22) return 'L3 · Expanded Bathroom';
+      if (x > 2.83 && y >= 3.25) return 'L3 · Kids\' Room (14.3 m²)';
+      if (x <= 2.83 && y >= 4.45) return 'L3 · Parents\' Bedroom (11.7 m²)';
+      return 'L3 · Upper Hallway';
+    }
+
+    // Optional 1:1 Scale Reference Furniture/Fixture Guides (toggle with M — OFF by default)
+    const scaleGroup = new THREE.Group();
+    scaleGroup.visible = false;
+    const ghostFill = new THREE.MeshStandardMaterial({
+      color: 0xc97b45, transparent: true, opacity: 0.16, roughness: 0.7, depthWrite: false,
+    });
+    const ghostEdge = new THREE.LineBasicMaterial({ color: 0xc97b45, transparent: true, opacity: 0.62 });
+    const SCALE_GUIDES = [
+      // [x0, x1, y0, y1, z0, z1] in exact Blender meters (L3 bathroom already has real 1:1 built-in fixtures!)
+      [0.10, 1.08, 4.90, 7.50, 0.00, 0.76], // L1 Sofa (2.60 x 0.98 m)
+      [1.48, 2.42, 2.00, 2.75, 0.00, 1.99], // L1 Fridge (LiDAR)
+      [2.44, 5.15, 2.00, 2.65, 0.00, 0.92], // L1 Kitchen counter (LiDAR)
+      [0.95, 1.73, 4.58, 5.93, 4.44, 5.19], // L3 Office desk (exact LiDAR!)
+      [3.40, 5.45, 5.40, 7.20, 4.44, 4.98], // L3 Double bed 180x205 cm
+    ];
+    for (const [x0, x1, y0, y1, z0, z1] of SCALE_GUIDES) {
+      const dx = x1 - x0, dy = z1 - z0, dz = y1 - y0;
+      const geo = new THREE.BoxGeometry(dx, dy, dz);
+      const center = bl((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+      const mesh = new THREE.Mesh(geo, ghostFill);
+      mesh.position.copy(center);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), ghostEdge);
+      edges.position.copy(center);
+      scaleGroup.add(mesh, edges);
+    }
+    scene.add(scaleGroup);
+
+    // =========================================================================
+    // 6. FIRST-PERSON PLAYER CONTROLLER (180 cm Human Scale + Stairs + Fly Mode)
+    // =========================================================================
+    const PERSON_HEIGHT = 1.80;  // 180 cm tall person
+    const EYE_STAND = 1.68;      // Exact anatomical eye height for 180 cm stature (~12 cm below crown)
+    const EYE_CROUCH = 1.15;
+    const PLAYER_RADIUS = 0.21;
+    const WALK_SPEED = 1.25;     // Realistic human indoor walking speed (~1.25 m/s so room scale feels real!)
+    const RUN_SPEED = 2.65;      // Brisk walk / Shift
+    const FLY_SPEED = 3.20;
+
+    const player = {
+      feet: bl(2.40, 4.30, 0.00),
+      velY: 0,
+      eyeHeight: EYE_STAND,
+      bobPhase: 0,
+      bobOffset: 0,
+      yaw: -0.18,
+      pitch: 0.03,
+      flyMode: false,
+    };
+
+    function teleportTo(idx) {
+      const p = PRESETS[idx];
+      if (!p) return;
+      player.feet.copy(p.pos);
+      player.velY = 0;
+      player.bobOffset = 0;
+      player.yaw = p.yaw;
+      player.pitch = p.pitch;
+      presetButtons.forEach((b, i) => b.classList.toggle('current', i === idx));
+      syncCamera();
+    }
+
+    function syncCamera() {
+      camera.position.set(player.feet.x, player.feet.y + player.eyeHeight + player.bobOffset, player.feet.z);
+      camera.rotation.y = player.yaw;
+      camera.rotation.x = player.pitch;
+    }
+
+    // Input state
+    const keys = new Set();
+    let isLocked = false;
+    let isDragging = false;
+    let lastMouseX = 0, lastMouseY = 0;
+
+    const overlay = document.getElementById('overlay');
+    const btnFov = document.getElementById('btn-fov');
+    const btnScale = document.getElementById('btn-scale');
+    const btnMode = document.getElementById('btn-mode');
+    const btnLight = document.getElementById('btn-light');
+    const btnHelp = document.getElementById('btn-help');
+    const roomLabelEl = document.getElementById('room-label');
+    const statusMetaEl = document.getElementById('status-meta');
+
+    function lockPointer() {
+      if (btnStart.disabled) return;
+      overlay.classList.add('hidden');
+      renderer.domElement.requestPointerLock?.();
+    }
+
+    btnStart.addEventListener('click', lockPointer);
+    btnHelp.addEventListener('click', () => {
+      document.exitPointerLock?.();
+      overlay.classList.remove('hidden');
+    });
+
+    function cycleFov() {
+      fovPresetIdx = (fovPresetIdx + 1) % FOV_PRESETS.length;
+      updateCameraFov();
+    }
+    function toggleScaleGuides() {
+      scaleGroup.visible = !scaleGroup.visible;
+      btnScale.classList.toggle('active', scaleGroup.visible);
+    }
+    function toggleFlyMode() {
+      player.flyMode = !player.flyMode;
+      player.velY = 0;
+      player.bobOffset = 0;
+      btnMode.textContent = player.flyMode ? 'Fly (F)' : 'Walk (F)';
+      btnMode.classList.toggle('active', player.flyMode);
+    }
+    btnFov.addEventListener('click', cycleFov);
+    btnScale.addEventListener('click', toggleScaleGuides);
+    btnMode.addEventListener('click', toggleFlyMode);
+    btnLight.addEventListener('click', () => applyLightingMood(!eveningMode));
+
+    document.addEventListener('pointerlockchange', () => {
+      isLocked = document.pointerLockElement === renderer.domElement;
+      document.body.classList.toggle('locked', isLocked);
+      if (isLocked) overlay.classList.add('hidden');
+    });
+
+    // Click-drag fallback look when not pointer locked (so you can look around even after Esc!)
+    renderer.domElement.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (overlay.classList.contains('hidden')) {
+        isDragging = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+      }
+    });
+    renderer.domElement.addEventListener('dblclick', () => {
+      if (!isLocked && overlay.classList.contains('hidden')) lockPointer();
+    });
+    window.addEventListener('mouseup', () => { isDragging = false; });
+
+    window.addEventListener('mousemove', (e) => {
+      const sens = 0.0022;
+      if (isLocked) {
+        player.yaw -= e.movementX * sens;
+        player.pitch = THREE.MathUtils.clamp(player.pitch - e.movementY * sens, -1.48, 1.48);
+      } else if (isDragging) {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        player.yaw -= dx * 0.0036;
+        player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.0036, -1.48, 1.48);
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyF') { toggleFlyMode(); return; }
+      if (e.code === 'KeyL') { applyLightingMood(!eveningMode); return; }
+      if (e.code === 'KeyV') { cycleFov(); return; }
+      if (e.code === 'KeyM') { toggleScaleGuides(); return; }
+      if (e.code === 'KeyH') { document.body.classList.toggle('hud-hidden'); return; }
+      if (e.key >= '1' && e.key <= '8') {
+        teleportTo(parseInt(e.key, 10) - 1);
+        return;
+      }
+      keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => { keys.delete(e.code); });
+    window.addEventListener('blur', () => { keys.clear(); isDragging = false; });
+
+    // Raycasters for collision & smooth floor/stair tracking
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const upDir = new THREE.Vector3(0, 1, 0);
+    const probeOffsets = [
+      [0, 0], [0.11, 0], [-0.11, 0], [0, 0.11], [0, -0.11],
+    ];
+    const horizDirs = [];
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      horizDirs.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+    }
+    const probeOrigin = new THREE.Vector3();
+
+    function sampleFloorY(x, z, refFeetY) {
+      if (walkables.length === 0) return refFeetY;
+      let bestY = -Infinity;
+      const maxStepUp = refFeetY + 0.44;
+      raycaster.near = 0.0;
+      raycaster.far = 3.8;
+      for (const [ox, oz] of probeOffsets) {
+        probeOrigin.set(x + ox, refFeetY + 0.50, z + oz);
+        raycaster.set(probeOrigin, downDir);
+        const hits = raycaster.intersectObjects(walkables, false);
+        for (const h of hits) {
+          if (h.point.y <= maxStepUp && h.point.y > bestY) {
+            bestY = h.point.y;
+            break;
+          }
+        }
+      }
+      return bestY;
+    }
+
+    function hasHeadroom(x, z, feetY, neededH) {
+      if (ceilings.length === 0) return true;
+      probeOrigin.set(x, feetY + 0.35, z);
+      raycaster.near = 0.0;
+      raycaster.far = neededH - 0.30;
+      raycaster.set(probeOrigin, upDir);
+      const hits = raycaster.intersectObjects(ceilings, false);
+      return hits.length === 0;
+    }
+
+    function resolveHorizontalCollisions(pos, feetY, eyeH) {
+      if (colliders.length === 0) return;
+      const heights = [feetY + 0.52, feetY + Math.min(1.36, eyeH - 0.08)];
+      raycaster.near = 0.0;
+      raycaster.far = PLAYER_RADIUS + 0.06;
+
+      for (let iter = 0; iter < 2; iter++) {
+        let pushX = 0, pushZ = 0;
+        for (const h of heights) {
+          probeOrigin.set(pos.x, h, pos.z);
+          for (const dir of horizDirs) {
+            raycaster.set(probeOrigin, dir);
+            const hits = raycaster.intersectObjects(colliders, false);
+            if (hits.length > 0 && hits[0].distance < PLAYER_RADIUS) {
+              const pen = PLAYER_RADIUS - hits[0].distance;
+              pushX -= dir.x * pen * 0.55;
+              pushZ -= dir.z * pen * 0.55;
+            }
+          }
+        }
+        if (Math.abs(pushX) < 1e-4 && Math.abs(pushZ) < 1e-4) break;
+        pos.x += pushX;
+        pos.z += pushZ;
+      }
+    }
+
+    // =========================================================================
+    // 7. MAIN ANIMATION LOOP
+    // =========================================================================
+    const clock = new THREE.Clock();
+    const fwd = new THREE.Vector3();
+    const right = new THREE.Vector3();
+    const move = new THREE.Vector3();
+    const cand = new THREE.Vector3();
+    let hudTimer = 0;
+
+    function update(dt) {
+      const crouch = keys.has('KeyC') || keys.has('ControlLeft');
+      const targetEye = crouch ? EYE_CROUCH : EYE_STAND;
+      player.eyeHeight += (targetEye - player.eyeHeight) * Math.min(1, dt * 14);
+
+      let inputF = 0, inputR = 0, inputU = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) inputF += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) inputF -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) inputR += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) inputR -= 1;
+      if (keys.has('KeyE') || keys.has('Space')) inputU += 1;
+      if (keys.has('KeyQ')) inputU -= 1;
+
+      const fast = keys.has('ShiftLeft') || keys.has('ShiftRight');
+
+      if (player.flyMode) {
+        const speed = fast ? FLY_SPEED * 1.9 : FLY_SPEED;
+        camera.getWorldDirection(fwd);
+        right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
+        move.set(0, 0, 0);
+        move.addScaledVector(fwd, inputF);
+        move.addScaledVector(right, inputR);
+        move.y += inputU;
+        if (move.lengthSq() > 0) {
+          move.normalize().multiplyScalar(speed * dt);
+          player.feet.add(move);
+        }
+      } else {
+        const speed = (fast ? RUN_SPEED : WALK_SPEED) * (crouch ? 0.65 : 1.0);
+        fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+        move.set(0, 0, 0);
+        move.addScaledVector(fwd, inputF);
+        move.addScaledVector(right, inputR);
+
+        if (move.lengthSq() > 0) {
+          move.normalize().multiplyScalar(speed * dt);
+          // Sub-step large moves for rock-solid doorway & stair collision
+          const steps = Math.max(1, Math.ceil(move.length() / 0.08));
+          const stepX = move.x / steps;
+          const stepZ = move.z / steps;
+          let movedDist = 0;
+
+          for (let s = 0; s < steps; s++) {
+            cand.set(player.feet.x + stepX, player.feet.y, player.feet.z + stepZ);
+            resolveHorizontalCollisions(cand, player.feet.y, player.eyeHeight);
+            const floorY = sampleFloorY(cand.x, cand.z, player.feet.y);
+            const neededClearance = crouch ? 1.05 : 1.50;
+            if (floorY > -Infinity && hasHeadroom(cand.x, cand.z, floorY, neededClearance)) {
+              movedDist += Math.hypot(cand.x - player.feet.x, cand.z - player.feet.z);
+              player.feet.x = cand.x;
+              player.feet.z = cand.z;
+            }
+          }
+          if (movedDist > 0.001) {
+            player.bobPhase += movedDist * 4.4; // ~0.71 m human stride rhythm
+            player.bobOffset += (Math.sin(player.bobPhase) * 0.011 - player.bobOffset) * Math.min(1, dt * 16);
+          } else {
+            player.bobOffset *= Math.max(0, 1 - dt * 12);
+          }
+        } else {
+          player.bobOffset *= Math.max(0, 1 - dt * 12);
+        }
+
+        // Smooth vertical floor & stair tracking
+        const groundY = sampleFloorY(player.feet.x, player.feet.z, player.feet.y);
+        if (groundY > -Infinity) {
+          if (groundY >= player.feet.y - 0.36) {
+            player.feet.y += (groundY - player.feet.y) * Math.min(1, dt * 22);
+            player.velY = 0;
+          } else {
+            player.velY -= 16.0 * dt;
+            player.feet.y = Math.max(groundY, player.feet.y + player.velY * dt);
+            if (player.feet.y <= groundY + 0.001) player.velY = 0;
+          }
+        }
+      }
+
+      syncCamera();
+
+      hudTimer += dt;
+      if (hudTimer > 0.14) {
+        hudTimer = 0;
+        roomLabelEl.textContent = detectRoomLabel(player.feet);
+        const modeTxt = player.flyMode ? 'Fly' : (crouch ? 'Crouch' : 'Walk');
+        const elev = (player.feet.y + player.eyeHeight).toFixed(2);
+        statusMetaEl.textContent = `Height ${Math.round(PERSON_HEIGHT * 100)} cm · eye ${player.eyeHeight.toFixed(2)} m · ${modeTxt} (+${elev} m)`;
+      }
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      update(dt);
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      updateCameraFov();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

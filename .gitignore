@@ -1,0 +1,15 @@
+# Raw and aligned LiDAR scan binaries (intentionally excluded from git)
+scan/
+analysis/lidar_aligned.blend
+analysis/lidar_aligned.npz
+
+# Auto-generated procedural PBR textures (rebuilt automatically by build_loft_shell.py)
+textures/
+
+# Python & Blender temporary / backup files
+__pycache__/
+*.py[cod]
+*.blend1
+*.blend2
+.DS_Store
+Thumbs.db
